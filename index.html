@@ -1,0 +1,2327 @@
+<!DOCTYPE html>
+<html lang="ko" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <!-- iPhone Safari 홈 화면 추가(PWA) 최적화 -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta id="meta-status-bar" name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="수면 패턴 기록" />
+  <meta id="meta-theme-color" name="theme-color" content="#0B1120" />
+  <title>수면 패턴 기록</title>
+
+  <!-- 최초 로드 시 깜빡임 방지 테마 초기화 (기본값: dark) -->
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('sleep_tracker_theme');
+        var theme = saved === 'light' ? 'light' : 'dark';
+        var html = document.documentElement;
+        if (theme === 'dark') html.classList.add('dark');
+        else html.classList.remove('dark');
+        var tc = document.getElementById('meta-theme-color');
+        if (tc) tc.setAttribute('content', theme === 'dark' ? '#0B1120' : '#F4F6FA');
+        var sb = document.getElementById('meta-status-bar');
+        if (sb) sb.setAttribute('content', theme === 'dark' ? 'black-translucent' : 'default');
+      } catch (e) {}
+    })();
+  </script>
+
+  <!-- Pretendard 폰트 -->
+  <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Pretendard', '-apple-system', 'BlinkMacSystemFont', 'system-ui', 'Roboto', 'sans-serif'],
+          },
+          colors: {
+            night: {
+              bg: '#0B1120',
+              card: '#151E2E',
+              surface: '#1E293B',
+            },
+            day: {
+              bg: '#F4F6FA',
+              card: '#FFFFFF',
+              surface: '#F1F5F9',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    :root {
+      --sat: env(safe-area-inset-top, 0px);
+      --sab: env(safe-area-inset-bottom, 0px);
+    }
+    html, body {
+      font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+      transition: background-color 0.22s ease, color 0.22s ease;
+    }
+    html.dark, html.dark body {
+      background-color: #0B1120;
+      color: #F1F5F9;
+      color-scheme: dark;
+    }
+    html:not(.dark), html:not(.dark) body {
+      background-color: #F4F6FA;
+      color: #0F172A;
+      color-scheme: light;
+    }
+    body {
+      padding-top: var(--sat);
+      padding-bottom: calc(88px + var(--sab));
+    }
+    /* iOS input 포커스 시 자동 확대 방지 */
+    input, textarea, select {
+      font-size: 16px !important;
+    }
+    .safe-bottom {
+      padding-bottom: max(10px, var(--sab));
+    }
+    /* 탭 뷰 엄격 분리: 활성화된 탭 1개만 표시 */
+    .tab-view {
+      display: none !important;
+    }
+    .tab-view.active {
+      display: block !important;
+      animation: fadeIn 0.18s ease-out forwards;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body class="bg-day-bg dark:bg-night-bg text-slate-900 dark:text-slate-100 min-h-screen selection:bg-indigo-500/30">
+
+  <!-- 상단 고정 헤더 -->
+  <header class="sticky top-0 z-30 backdrop-blur-md bg-white/85 dark:bg-[#0B1120]/85 border-b border-slate-200/80 dark:border-white/[0.08] transition-colors">
+    <div class="max-w-lg mx-auto px-3.5 h-14 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-sm shadow-indigo-500/25 shrink-0">
+          <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" />
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-[15px] font-bold tracking-tight text-slate-900 dark:text-slate-100 leading-tight truncate">수면 패턴 기록</h1>
+          <div id="header-mode-pill" class="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 leading-tight mt-0.5 truncate">
+            자동 모드 확인 중
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 shrink-0">
+        <!-- 저장 및 클라우드 동기화 상태 배지 -->
+        <div id="sync-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-50 dark:bg-sky-500/15 border border-sky-200/80 dark:border-sky-400/25 text-sky-700 dark:text-sky-300 text-[11px] font-bold transition-colors">
+          <span id="sync-dot" class="w-2 h-2 rounded-full bg-sky-500 dark:bg-sky-400"></span>
+          <span id="sync-text">기기 저장됨</span>
+        </div>
+
+        <!-- 원터치 다크/라이트 테마 전환 버튼 -->
+        <button type="button" id="btn-header-theme" aria-label="화면 테마 전환"
+          class="w-10 h-10 rounded-xl bg-slate-100 dark:bg-night-surface border border-slate-200/80 dark:border-white/[0.08] flex items-center justify-center text-base active:scale-95 transition">
+          <span id="header-theme-icon">☀️</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 메인 컨테이너: 4개의 최상위 형제 <section>으로 엄격 분리 -->
+  <main class="max-w-lg mx-auto px-3.5 pt-4 pb-6">
+
+    <!-- ==================== 1. 기록·달력 탭 ==================== -->
+    <section id="view-record" class="tab-view active">
+      <div class="space-y-4">
+        <!-- 빠른 입력 카드 -->
+        <div class="bg-day-card dark:bg-night-card rounded-3xl p-4 sm:p-5 shadow-sm dark:shadow-none border border-slate-200/80 dark:border-white/[0.08] transition-colors">
+
+          <!-- 예외상황용 1초 전환 칩 (취침 | 기상 | 컨디션) -->
+          <div class="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-night-surface border border-slate-200/60 dark:border-white/[0.06] mb-3.5">
+            <button type="button" data-mode="bedtime"
+              class="mode-tab-btn min-h-[44px] py-1.5 px-1 rounded-xl text-xs font-bold transition flex flex-col items-center justify-center leading-tight">
+              <span>🌙 취침</span>
+              <span id="tab-sub-bedtime" class="text-[10px] font-medium opacity-75 mt-0.5">내일</span>
+            </button>
+            <button type="button" data-mode="wake"
+              class="mode-tab-btn min-h-[44px] py-1.5 px-1 rounded-xl text-xs font-bold transition flex flex-col items-center justify-center leading-tight">
+              <span>☀️ 기상</span>
+              <span id="tab-sub-wake" class="text-[10px] font-medium opacity-75 mt-0.5">오늘</span>
+            </button>
+            <button type="button" data-mode="condition"
+              class="mode-tab-btn min-h-[44px] py-1.5 px-1 rounded-xl text-xs font-bold transition flex flex-col items-center justify-center leading-tight">
+              <span>✨ 컨디션</span>
+              <span id="tab-sub-condition" class="text-[10px] font-medium opacity-75 mt-0.5">오늘</span>
+            </button>
+          </div>
+
+          <!-- 자동 모드 배너 -->
+          <div id="auto-mode-banner" class="mb-3 px-3 py-2 rounded-2xl bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-100 dark:border-indigo-400/20 text-indigo-700 dark:text-indigo-300 text-xs font-bold flex items-center justify-between gap-2">
+            <span id="auto-mode-banner-text" class="leading-snug">🌙 취침 모드</span>
+            <button type="button" id="btn-reset-auto-mode"
+              class="px-2.5 py-1 rounded-lg bg-white dark:bg-night-surface text-indigo-600 dark:text-indigo-300 text-[11px] font-bold border border-indigo-200/70 dark:border-white/10 shrink-0 active:scale-95 transition">
+              자동모드
+            </button>
+          </div>
+
+          <!-- 날짜 네비게이터 -->
+          <div class="flex items-center justify-between gap-1.5 mb-3">
+            <div class="flex items-center gap-1">
+              <button type="button" id="btn-date-prev" aria-label="이전 날짜"
+                class="w-10 h-10 rounded-xl bg-slate-100 dark:bg-night-surface hover:bg-slate-200/70 dark:hover:bg-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 active:scale-95 transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+              </button>
+              <div class="px-1.5 flex items-center gap-1.5">
+                <h2 id="selected-date-label" class="text-base font-extrabold tracking-tight text-slate-900 dark:text-slate-100">12월 30일 (수)</h2>
+                <span id="selected-date-rel-pill" class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 dark:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300">오늘</span>
+              </div>
+              <button type="button" id="btn-date-next" aria-label="다음 날짜"
+                class="w-10 h-10 rounded-xl bg-slate-100 dark:bg-night-surface hover:bg-slate-200/70 dark:hover:bg-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 active:scale-95 transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+              </button>
+            </div>
+
+            <div class="flex items-center gap-1">
+              <button type="button" id="btn-chip-today"
+                class="min-h-[36px] px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-slate-100 dark:bg-night-surface text-slate-600 dark:text-slate-300 active:scale-95 transition">오늘</button>
+              <button type="button" id="btn-chip-tomorrow"
+                class="min-h-[36px] px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-slate-100 dark:bg-night-surface text-slate-600 dark:text-slate-300 active:scale-95 transition">내일</button>
+            </div>
+          </div>
+
+          <!-- 기상일 기준 안내 배너 -->
+          <div class="mb-3.5 px-3 py-2 rounded-2xl bg-amber-50/90 dark:bg-amber-500/10 border border-amber-200/70 dark:border-amber-400/20 text-[11px] font-medium text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+            <span>💡</span>
+            <span>기상한 날짜 기준으로 기록하세요 (전날 밤 취침 자동 계산)</span>
+          </div>
+
+          <!-- 모드 1: 취침 모드 패널 -->
+          <div id="panel-bedtime" class="space-y-3">
+            <div class="flex gap-2">
+              <button type="button" id="btn-sleep-now"
+                class="flex-1 min-h-[52px] px-3 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.98] text-white font-bold text-sm shadow-md shadow-indigo-500/25 flex items-center justify-center gap-1.5 transition">
+                <span>🌙</span>
+                <span id="label-sleep-now">지금 잠들기 (23:00)</span>
+              </button>
+              <button type="button" id="btn-sleep-plus15"
+                class="min-h-[52px] px-3.5 rounded-2xl bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-400/30 text-indigo-700 dark:text-indigo-300 font-bold text-xs active:scale-95 transition flex flex-col items-center justify-center leading-tight shrink-0">
+                <span>+15분</span>
+                <span id="label-sleep-plus15" class="text-[11px] font-semibold opacity-85 mt-0.5">23:15</span>
+              </button>
+            </div>
+
+            <div class="bg-day-surface dark:bg-night-surface rounded-2xl p-3 border border-slate-200/70 dark:border-white/[0.06]">
+              <div class="flex items-center justify-between mb-2">
+                <label for="input-bedtime" class="text-xs font-bold text-slate-700 dark:text-slate-200">🌙 잠든 시간 직접 입력</label>
+                <button type="button" id="btn-clear-bedtime" class="text-[11px] font-semibold text-slate-400 hover:text-rose-500 dark:hover:text-rose-400">비우기</button>
+              </div>
+              <div class="flex items-center gap-2 mb-2.5">
+                <input type="time" id="input-bedtime"
+                  class="flex-1 min-h-[44px] bg-white dark:bg-night-card px-3 py-2 rounded-xl border border-slate-200 dark:border-white/10 font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                <button type="button" id="btn-save-bedtime-manual"
+                  class="min-h-[44px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold active:scale-95 transition">
+                  저장
+                </button>
+              </div>
+              <div class="grid grid-cols-4 gap-1.5">
+                <button type="button" data-preset-bed="22:30" class="preset-bed-btn min-h-[38px] rounded-xl bg-white dark:bg-night-card border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-700 dark:text-slate-200 active:scale-95 transition">22:30</button>
+                <button type="button" data-preset-bed="23:00" class="preset-bed-btn min-h-[38px] rounded-xl bg-white dark:bg-night-card border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-700 dark:text-slate-200 active:scale-95 transition">23:00</button>
+                <button type="button" data-preset-bed="23:30" class="preset-bed-btn min-h-[38px] rounded-xl bg-white dark:bg-night-card border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-700 dark:text-slate-200 active:scale-95 transition">23:30</button>
+                <button type="button" data-preset-bed="00:00" class="preset-bed-btn min-h-[38px] rounded-xl bg-white dark:bg-night-card border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-700 dark:text-slate-200 active:scale-95 transition">00:00</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 모드 2: 기상 모드 패널 -->
+          <div id="panel-wake" class="hidden space-y-3">
+            <div id="wake-bedtime-status" class="px-3 py-2.5 rounded-2xl text-xs font-medium leading-relaxed"></div>
+
+            <button type="button" id="btn-wake-now"
+              class="w-full min-h-[52px] px-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 active:scale-[0.98] text-white font-bold text-sm shadow-md shadow-amber-500/25 flex items-center justify-center gap-1.5 transition">
+              <span>☀️</span>
+              <span id="label-wake-now">지금 일어났어요 (06:30)</span>
+            </button>
+
+            <div class="bg-day-surface dark:bg-night-surface rounded-2xl p-3 border border-slate-200/70 dark:border-white/[0.06]">
+              <div class="flex items-center justify-between mb-2">
+                <label for="input-waketime" class="text-xs font-bold text-slate-700 dark:text-slate-200">☀️ 일어난 시간 직접 입력</label>
+                <button type="button" id="btn-clear-waketime" class="text-[11px] font-semibold text-slate-400 hover:text-rose-500 dark:hover:text-rose-400">비우기</button>
+              </div>
+              <div class="flex items-center gap-2 mb-2.5">
+                <input type="time" id="input-waketime"
+                  class="flex-1 min-h-[44px] bg-white dark:bg-night-card px-3 py-2 rounded-xl border border-slate-200 dark:border-white/10 font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                <button type="button" id="btn-save-waketime-manual"
+                  class="min-h-[44px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-white text-xs font-bold active:scale-95 transition">
+                  저장
+                </button>
+              </div>
+              <div class="grid grid-cols-4 gap-1.5">
+                <button type="button" data-preset-wake="06:00" class="preset-wake-btn min-h-[38px] rounded-xl bg-white dark:bg-night-card border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-700 dark:text-slate-200 active:scale-95 transition">06:00</button>
+                <button type="button" data-preset-wake="06:30" class="preset-wake-btn min-h-[38px] rounded-xl bg-white dark:bg-night-card border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-700 dark:text-slate-200 active:scale-95 transition">06:30</button>
+                <button type="button" data-preset-wake="07:00" class="preset-wake-btn min-h-[38px] rounded-xl bg-white dark:bg-night-card border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-700 dark:text-slate-200 active:scale-95 transition">07:00</button>
+                <button type="button" data-preset-wake="07:30" class="preset-wake-btn min-h-[38px] rounded-xl bg-white dark:bg-night-card border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-700 dark:text-slate-200 active:scale-95 transition">07:30</button>
+              </div>
+            </div>
+
+            <!-- 전날 취침 미기록 시 공백 유지, 원할 때만 입력 -->
+            <div class="bg-day-surface dark:bg-night-surface rounded-2xl p-3 border border-dashed border-slate-300 dark:border-white/15">
+              <div class="flex items-center justify-between mb-1.5">
+                <label for="input-bedtime-in-wake" class="text-xs font-bold text-slate-600 dark:text-slate-300">🌙 잠든 시간 (선택 · 나중에 입력 가능)</label>
+              </div>
+              <div class="flex items-center gap-2">
+                <input type="time" id="input-bedtime-in-wake"
+                  class="flex-1 min-h-[44px] bg-white dark:bg-night-card px-3 py-2 rounded-xl border border-slate-200 dark:border-white/10 font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                <button type="button" id="btn-save-bedtime-in-wake"
+                  class="min-h-[44px] px-3.5 rounded-xl bg-slate-800 dark:bg-indigo-600 text-white text-xs font-bold active:scale-95 transition">
+                  적용
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 모드 3: 컨디션 모드 패널 -->
+          <div id="panel-condition" class="hidden space-y-3.5">
+            <div class="px-3.5 py-2.5 rounded-2xl bg-day-surface dark:bg-night-surface border border-slate-200/80 dark:border-white/[0.06] flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-[11px] font-medium text-slate-500 dark:text-slate-400">이 날의 수면 기록</div>
+                <div id="cond-sleep-summary" class="text-xs font-bold text-slate-800 dark:text-slate-100 truncate mt-0.5">기록 없음</div>
+              </div>
+              <button type="button" id="btn-quick-edit-sleep"
+                class="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 text-[11px] font-bold shrink-0 active:scale-95 transition">
+                시간 수정
+              </button>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-bold text-slate-700 dark:text-slate-200">오늘의 컨디션 <span class="font-normal text-slate-400">(터치 즉시 저장)</span></span>
+                <button type="button" id="btn-clear-condition" class="hidden text-[11px] font-semibold text-slate-400 hover:text-rose-500 dark:hover:text-rose-400">선택 해제</button>
+              </div>
+              <div id="condition-buttons" class="grid grid-cols-5 gap-1.5"></div>
+            </div>
+
+            <div>
+              <div class="text-xs font-bold text-slate-700 dark:text-slate-200 mb-2">컨디션 태그</div>
+              <div id="tag-chips" class="flex flex-wrap gap-1.5"></div>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <input type="text" id="input-memo" maxlength="100" placeholder="한 줄 메모 (예: 눈이 뻑뻑하지만 오후엔 집중 잘됨)"
+                class="flex-1 min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-day-surface dark:bg-night-surface border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <button type="button" id="btn-save-memo"
+                class="min-h-[44px] px-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shrink-0 active:scale-95 transition">
+                저장
+              </button>
+            </div>
+          </div>
+
+          <!-- 실시간 수면 구간 & 총 시간 미리보기 + 기록 삭제 -->
+          <div class="mt-3.5 pt-3 border-t border-slate-100 dark:border-white/[0.08] flex items-center justify-between gap-2">
+            <div id="sleep-span-preview" class="text-xs font-bold text-indigo-600 dark:text-indigo-400 leading-snug">
+              수면 시간을 입력하면 자동 계산됩니다
+            </div>
+            <button type="button" id="btn-delete-record"
+              class="hidden min-h-[36px] px-2.5 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 text-[11px] font-bold shrink-0 active:scale-95 transition">
+              기록 삭제
+            </button>
+          </div>
+        </div>
+
+        <!-- 만년형 월간 달력 카드 -->
+        <div class="bg-day-card dark:bg-night-card rounded-3xl p-4 sm:p-5 shadow-sm dark:shadow-none border border-slate-200/80 dark:border-white/[0.08] transition-colors">
+          <div class="flex items-center justify-between mb-3.5">
+            <div class="flex items-center gap-1">
+              <button type="button" id="btn-prev-month" aria-label="이전 달"
+                class="w-10 h-10 rounded-xl hover:bg-slate-100 dark:hover:bg-night-surface flex items-center justify-center text-slate-600 dark:text-slate-300 active:scale-90 transition">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+              </button>
+              <button type="button" id="btn-open-ym-picker"
+                class="min-h-[40px] px-2.5 py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-night-surface font-extrabold text-base tracking-tight text-slate-900 dark:text-slate-100 flex items-center gap-1 transition">
+                <span id="calendar-ym-label">2026년 12월</span>
+                <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+              </button>
+              <button type="button" id="btn-next-month" aria-label="다음 달"
+                class="w-10 h-10 rounded-xl hover:bg-slate-100 dark:hover:bg-night-surface flex items-center justify-center text-slate-600 dark:text-slate-300 active:scale-90 transition">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+              </button>
+            </div>
+            <button type="button" id="btn-cal-today"
+              class="min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-night-surface text-slate-700 dark:text-slate-200 active:scale-95 transition">
+              오늘
+            </button>
+          </div>
+
+          <div class="grid grid-cols-7 text-center text-[11px] font-bold mb-1.5">
+            <div class="text-rose-500 dark:text-rose-400">일</div>
+            <div class="text-slate-500 dark:text-slate-400">월</div>
+            <div class="text-slate-500 dark:text-slate-400">화</div>
+            <div class="text-slate-500 dark:text-slate-400">수</div>
+            <div class="text-slate-500 dark:text-slate-400">목</div>
+            <div class="text-slate-500 dark:text-slate-400">금</div>
+            <div class="text-sky-500 dark:text-sky-400">토</div>
+          </div>
+
+          <div id="calendar-grid" class="grid grid-cols-7 gap-1"></div>
+
+          <div class="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 mt-3.5 pt-3 border-t border-slate-100 dark:border-white/[0.08] text-[10px] font-medium text-slate-500 dark:text-slate-400">
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-500"></span>최상</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-sky-500"></span>좋음</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-400"></span>보통</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-orange-500"></span>피곤함</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-500"></span>매우 나쁨</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-400 ring-1 ring-amber-500"></span>취침 미입력</span>
+          </div>
+
+          <div class="mt-3.5 grid grid-cols-4 gap-1.5 bg-day-surface dark:bg-night-surface rounded-2xl p-3 border border-slate-200/70 dark:border-white/[0.06] text-center">
+            <div>
+              <div class="text-[10px] font-medium text-slate-500 dark:text-slate-400">기록 일수</div>
+              <div id="summary-days" class="text-xs font-extrabold text-slate-800 dark:text-slate-100 mt-0.5">0일</div>
+            </div>
+            <div>
+              <div class="text-[10px] font-medium text-slate-500 dark:text-slate-400">평균 수면</div>
+              <div id="summary-avg-sleep" class="text-xs font-extrabold text-indigo-600 dark:text-indigo-400 mt-0.5">-</div>
+            </div>
+            <div>
+              <div class="text-[10px] font-medium text-slate-500 dark:text-slate-400">취침/기상</div>
+              <div id="summary-avg-times" class="text-[10px] font-bold text-slate-700 dark:text-slate-200 mt-0.5 leading-tight">-</div>
+            </div>
+            <div>
+              <div class="text-[10px] font-medium text-slate-500 dark:text-slate-400">평균 컨디션</div>
+              <div id="summary-avg-cond" class="text-xs font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5">-</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 2. 패턴 분석 탭 ==================== -->
+    <section id="view-analytics" class="tab-view">
+      <div class="space-y-4">
+        <!-- 최적 수면 골든존 카드 -->
+        <div class="bg-gradient-to-br from-indigo-600 via-indigo-700 to-violet-800 rounded-3xl p-5 text-white shadow-lg shadow-indigo-900/30 border border-white/10">
+          <div class="flex items-center justify-between mb-2.5">
+            <span class="text-xs font-bold tracking-wide text-indigo-100">✨ 나의 최적 수면 골든존</span>
+            <span id="golden-sample-badge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-white/15 font-semibold">0일 분석</span>
+          </div>
+          <p id="golden-insight-text" class="text-xs sm:text-sm leading-relaxed text-indigo-50 mb-4 font-medium">
+            수면과 컨디션 기록이 쌓이면 나에게 가장 잘 맞는 수면 패턴을 찾아드릴게요.
+          </p>
+          <div class="grid grid-cols-3 gap-2">
+            <div class="bg-white/15 backdrop-blur-sm rounded-2xl p-2.5 text-center">
+              <div class="text-[10px] text-indigo-100">최적 수면시간</div>
+              <div id="golden-duration" class="text-sm font-extrabold mt-0.5">-</div>
+            </div>
+            <div class="bg-white/15 backdrop-blur-sm rounded-2xl p-2.5 text-center">
+              <div class="text-[10px] text-indigo-100">최적 취침/기상</div>
+              <div id="golden-times" class="text-[11px] font-extrabold mt-1">-</div>
+            </div>
+            <div class="bg-white/15 backdrop-blur-sm rounded-2xl p-2.5 text-center">
+              <div class="text-[10px] text-indigo-100">수면 규칙성</div>
+              <div id="regularity-score" class="text-sm font-extrabold mt-0.5">-</div>
+            </div>
+          </div>
+          <div class="mt-3 pt-2.5 border-t border-white/15 flex items-center justify-between text-[11px] text-indigo-100">
+            <span>전체 평균 수면: <strong id="overall-avg-sleep" class="text-white">-</strong></span>
+            <span>전체 평균 취침: <strong id="overall-avg-bed" class="text-white">-</strong></span>
+          </div>
+        </div>
+
+        <!-- 차트 1: 일별 수면시간 & 컨디션 추이 -->
+        <div class="bg-day-card dark:bg-night-card rounded-3xl p-4 sm:p-5 shadow-sm dark:shadow-none border border-slate-200/80 dark:border-white/[0.08]">
+          <div class="flex items-center justify-between mb-1">
+            <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">일별 수면시간 & 컨디션 추이</h3>
+            <div class="flex bg-slate-100 dark:bg-night-surface p-0.5 rounded-lg">
+              <button type="button" data-trend-days="14" class="trend-days-btn px-2.5 py-1 rounded-md text-[11px] font-bold bg-white dark:bg-night-card text-indigo-600 dark:text-indigo-400 shadow-sm">14일</button>
+              <button type="button" data-trend-days="30" class="trend-days-btn px-2.5 py-1 rounded-md text-[11px] font-bold text-slate-500 dark:text-slate-400">30일</button>
+            </div>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">수면시간(막대)과 컨디션(선)의 흐름을 비교해보세요.</p>
+          <div id="empty-chart-trend" class="hidden py-10 text-center text-xs text-slate-400">기록이 2일 이상 쌓이면 추이 차트가 표시됩니다.</div>
+          <div id="wrap-chart-trend" class="h-52 relative">
+            <canvas id="chart-daily-trend"></canvas>
+          </div>
+        </div>
+
+        <!-- 차트 2: 수면시간 구간별 평균 컨디션 -->
+        <div class="bg-day-card dark:bg-night-card rounded-3xl p-4 sm:p-5 shadow-sm dark:shadow-none border border-slate-200/80 dark:border-white/[0.08]">
+          <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100 mb-1">수면시간 구간별 평균 컨디션</h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">어느 수면 구간에서 컨디션이 가장 좋았는지 확인하세요.</p>
+          <div id="empty-chart-dur" class="hidden py-10 text-center text-xs text-slate-400">수면시간과 컨디션이 함께 기록된 데이터가 필요합니다.</div>
+          <div id="wrap-chart-dur" class="h-48 relative">
+            <canvas id="chart-duration-cond"></canvas>
+          </div>
+        </div>
+
+        <!-- 차트 3: 취침 시간대별 평균 컨디션 -->
+        <div class="bg-day-card dark:bg-night-card rounded-3xl p-4 sm:p-5 shadow-sm dark:shadow-none border border-slate-200/80 dark:border-white/[0.08]">
+          <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100 mb-1">취침 시간대별 평균 컨디션</h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">몇 시쯤 잠들었을 때 다음 날 컨디션이 가장 좋았는지 비교합니다.</p>
+          <div id="empty-chart-bed" class="hidden py-10 text-center text-xs text-slate-400">취침 시간과 컨디션이 함께 기록된 데이터가 필요합니다.</div>
+          <div id="wrap-chart-bed" class="h-48 relative">
+            <canvas id="chart-bedtime-cond"></canvas>
+          </div>
+        </div>
+
+        <!-- 차트 4: 컨디션 태그별 영향 분석 -->
+        <div class="bg-day-card dark:bg-night-card rounded-3xl p-4 sm:p-5 shadow-sm dark:shadow-none border border-slate-200/80 dark:border-white/[0.08]">
+          <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100 mb-1">컨디션 태그별 영향 분석</h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">눈아픔, 오후졸음, 개운함 등 태그가 붙은 날의 평균 컨디션입니다.</p>
+          <div id="empty-chart-tag" class="hidden py-10 text-center text-xs text-slate-400">태그가 포함된 기록이 쌓이면 자동으로 분석됩니다.</div>
+          <div id="wrap-chart-tag" class="h-64 relative">
+            <canvas id="chart-tag-impact"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 3. 월별 모아보기 탭 ==================== -->
+    <section id="view-archive" class="tab-view">
+      <div class="space-y-4">
+        <div class="px-1">
+          <h2 class="text-base font-extrabold text-slate-900 dark:text-slate-100">월별 수면 아카이브</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">기록이 쌓인 모든 월을 미니 달력으로 한눈에 비교하고 터치해 이동할 수 있어요.</p>
+        </div>
+        <div id="monthly-archive-list" class="space-y-3.5"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 4. 설정 탭 ==================== -->
+    <section id="view-settings" class="tab-view">
+      <div class="space-y-4">
+        <!-- 화면 테마 설정 -->
+        <div class="bg-day-card dark:bg-night-card rounded-3xl p-5 shadow-sm dark:shadow-none border border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-3">
+          <div>
+            <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">화면 테마 설정</h3>
+            <p id="settings-theme-desc" class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">어두운 화면 (다크 모드) 사용 중</p>
+          </div>
+          <button type="button" id="btn-settings-theme-switch" role="switch" aria-checked="true"
+            class="relative inline-flex h-8 w-14 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-indigo-600 transition-colors duration-200 ease-in-out focus:outline-none">
+            <span id="settings-theme-knob"
+              class="pointer-events-none inline-flex h-7 w-7 transform items-center justify-center rounded-full bg-white shadow-md transition duration-200 ease-in-out translate-x-6 text-xs">🌙</span>
+          </button>
+        </div>
+
+        <!-- 아이폰 데이터 영구 유지 & 클라우드 동기화 관리 -->
+        <div class="bg-day-card dark:bg-night-card rounded-3xl p-5 shadow-sm dark:shadow-none border border-slate-200/80 dark:border-white/[0.08] space-y-3.5">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-2xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z"/>
+              </svg>
+            </div>
+            <div class="min-w-0">
+              <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">아이폰 데이터 유지 & 클라우드 동기화</h3>
+              <p class="text-xs text-slate-500 dark:text-slate-400">클라우드 + IndexedDB + 로컬 3중 저장으로 앱을 닫아도 기록을 지킵니다.</p>
+            </div>
+          </div>
+
+          <div class="p-3 rounded-2xl bg-day-surface dark:bg-night-surface border border-slate-200/70 dark:border-white/[0.06] space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-bold text-slate-700 dark:text-slate-200">🔑 나만의 동기화 키</span>
+              <span id="settings-total-count" class="font-extrabold text-indigo-600 dark:text-indigo-400">0건</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <input type="text" id="input-sync-key" maxlength="24" placeholder="예: SL-84K2"
+                class="flex-1 min-h-[42px] px-3 py-1.5 rounded-xl bg-white dark:bg-night-card border border-slate-200 dark:border-white/10 text-sm font-extrabold tracking-wider uppercase text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <button type="button" id="btn-apply-sync-key"
+                class="min-h-[42px] px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shrink-0 active:scale-95 transition">
+                키 연동
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button type="button" id="btn-copy-sync-url"
+              class="min-h-[44px] px-3 rounded-2xl bg-indigo-50 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-bold active:scale-95 transition">
+              📋 동기화 주소 복사 (홈 화면 추가용)
+            </button>
+            <button type="button" id="btn-pull-cloud"
+              class="min-h-[44px] px-3 rounded-2xl bg-slate-100 dark:bg-night-surface hover:bg-slate-200/70 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold active:scale-95 transition">
+              🔄 지금 클라우드에서 다시 불러오기
+            </button>
+          </div>
+
+          <p class="text-[11px] leading-relaxed text-amber-800 dark:text-amber-300 bg-amber-50/90 dark:bg-amber-500/10 border border-amber-200/70 dark:border-amber-400/20 rounded-xl px-3 py-2">
+            💡 <strong>iOS 팁:</strong> 위 동기화 주소(<code>#key=...</code>)를 복사해 Safari에서 열고 홈 화면에 추가하면, 앱을 닫았다 다시 열어도 클라우드에서 기록이 자동 복원됩니다.
+          </p>
+        </div>
+
+        <!-- 생활패턴 자동 모드 스케줄 -->
+        <div class="bg-day-card dark:bg-night-card rounded-3xl p-5 shadow-sm dark:shadow-none border border-slate-200/80 dark:border-white/[0.08] space-y-2">
+          <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">⏰ 생활패턴 자동 모드 스케줄</h3>
+          <div class="space-y-1.5 text-xs pt-1">
+            <div class="flex items-center justify-between p-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-300">
+              <span class="font-bold">🌙 21:30 ~ 03:59</span>
+              <span>취침 모드 (21:30~23:59 내일 자동선택)</span>
+            </div>
+            <div class="flex items-center justify-between p-2.5 rounded-xl bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300">
+              <span class="font-bold">☀️ 04:00 ~ 07:59</span>
+              <span>기상 모드 (취침 미기록 시 공백 유지)</span>
+            </div>
+            <div class="flex items-center justify-between p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300">
+              <span class="font-bold">✨ 08:00 ~ 21:29</span>
+              <span>컨디션 모드 (터치 즉시 자동 저장)</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 데이터 백업 & 내보내기 -->
+        <div class="bg-day-card dark:bg-night-card rounded-3xl p-5 shadow-sm dark:shadow-none border border-slate-200/80 dark:border-white/[0.08] space-y-3">
+          <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">데이터 백업 & 내보내기</h3>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" id="btn-export-json"
+              class="min-h-[44px] px-3 rounded-2xl bg-slate-100 dark:bg-night-surface hover:bg-slate-200/70 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 active:scale-95 transition">
+              JSON 백업 다운로드
+            </button>
+            <button type="button" id="btn-export-csv"
+              class="min-h-[44px] px-3 rounded-2xl bg-slate-100 dark:bg-night-surface hover:bg-slate-200/70 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 active:scale-95 transition">
+              CSV (엑셀) 다운로드
+            </button>
+          </div>
+          <label class="flex items-center justify-center min-h-[44px] px-4 rounded-2xl border border-dashed border-indigo-300 dark:border-indigo-400/40 bg-indigo-50/40 dark:bg-indigo-500/10 text-xs font-bold text-indigo-600 dark:text-indigo-300 cursor-pointer active:scale-[0.99] transition">
+            JSON 백업 파일 복원하기
+            <input type="file" id="input-import-json" accept=".json,application/json" class="hidden" />
+          </label>
+        </div>
+
+        <!-- 예시 데이터 & 초기화 -->
+        <div class="bg-day-card dark:bg-night-card rounded-3xl p-5 shadow-sm dark:shadow-none border border-slate-200/80 dark:border-white/[0.08] space-y-2.5">
+          <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">예시 데이터 & 초기화</h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400">2개월치(60일) 현실적인 예시 데이터를 넣어 패턴 분석과 월별 모아보기를 바로 체험해보세요.</p>
+          <button type="button" id="btn-seed-sample"
+            class="w-full min-h-[44px] rounded-2xl bg-indigo-50 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-bold active:scale-[0.98] transition">
+            ✨ 2개월 예시 데이터 불러오기
+          </button>
+          <button type="button" id="btn-clear-all"
+            class="w-full min-h-[44px] rounded-2xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 text-xs font-bold active:scale-[0.98] transition">
+            모든 기록 초기화
+          </button>
+        </div>
+
+        <!-- iPhone 홈 화면 추가 가이드 -->
+        <div class="bg-day-card dark:bg-night-card rounded-3xl p-5 shadow-sm dark:shadow-none border border-slate-200/80 dark:border-white/[0.08]">
+          <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100 mb-2">📱 iPhone 홈 화면에 추가하기</h3>
+          <ol class="text-xs text-slate-600 dark:text-slate-300 space-y-1.5 list-decimal list-inside leading-relaxed">
+            <li>위 <strong>'동기화 주소 복사'</strong> 후 iPhone <strong>Safari</strong> 주소창에 붙여넣어 엽니다.</li>
+            <li>Safari 하단 중앙의 <strong>공유 버튼(네모 위 화살표)</strong>을 누릅니다.</li>
+            <li><strong>'홈 화면에 추가'</strong> → 우측 상단 <strong>'추가'</strong>를 누르면 완료됩니다.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 하단 고정 4개 탭 네비게이션 -->
+  <nav class="fixed bottom-0 inset-x-0 z-30 backdrop-blur-xl bg-white/90 dark:bg-[#0B1120]/90 border-t border-slate-200/80 dark:border-white/[0.08] safe-bottom transition-colors">
+    <div class="max-w-lg mx-auto grid grid-cols-4 pt-1.5 pb-1 px-1">
+      <button type="button" data-tab="record" class="nav-tab-btn min-h-[46px] flex flex-col items-center justify-center text-indigo-600 dark:text-indigo-400">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+        </svg>
+        <span class="text-[10px] font-bold">기록·달력</span>
+      </button>
+      <button type="button" data-tab="analytics" class="nav-tab-btn min-h-[46px] flex flex-col items-center justify-center text-slate-400 dark:text-slate-500">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
+        </svg>
+        <span class="text-[10px] font-bold">패턴 분석</span>
+      </button>
+      <button type="button" data-tab="archive" class="nav-tab-btn min-h-[46px] flex flex-col items-center justify-center text-slate-400 dark:text-slate-500">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/>
+        </svg>
+        <span class="text-[10px] font-bold">월별 모아보기</span>
+      </button>
+      <button type="button" data-tab="settings" class="nav-tab-btn min-h-[46px] flex flex-col items-center justify-center text-slate-400 dark:text-slate-500">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+        </svg>
+        <span class="text-[10px] font-bold">설정</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- 만년형 연/월 선택 모달 -->
+  <div id="modal-ym-picker" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
+    <div class="w-full max-w-xs bg-white dark:bg-night-card rounded-3xl p-5 border border-slate-200 dark:border-white/10 shadow-2xl">
+      <div class="flex items-center justify-between mb-4">
+        <button type="button" id="btn-picker-prev-year" class="w-10 h-10 rounded-xl bg-slate-100 dark:bg-night-surface font-bold text-slate-700 dark:text-slate-200 active:scale-95">‹</button>
+        <span id="picker-year-label" class="text-lg font-extrabold text-slate-900 dark:text-slate-100">2026년</span>
+        <button type="button" id="btn-picker-next-year" class="w-10 h-10 rounded-xl bg-slate-100 dark:bg-night-surface font-bold text-slate-700 dark:text-slate-200 active:scale-95">›</button>
+      </div>
+      <div id="picker-months-grid" class="grid grid-cols-3 gap-2 mb-4"></div>
+      <button type="button" id="btn-close-ym-picker" class="w-full min-h-[44px] rounded-2xl bg-slate-100 dark:bg-night-surface text-xs font-bold text-slate-600 dark:text-slate-300">닫기</button>
+    </div>
+  </div>
+
+  <!-- 커스텀 확인 모달 (alert/confirm 대체) -->
+  <div id="modal-confirm" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
+    <div class="w-full max-w-xs bg-white dark:bg-night-card rounded-3xl p-5 border border-slate-200 dark:border-white/10 shadow-2xl">
+      <h3 id="confirm-title" class="text-base font-bold text-slate-900 dark:text-slate-100 mb-1.5">확인</h3>
+      <p id="confirm-message" class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed mb-5"></p>
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" id="btn-confirm-cancel" class="min-h-[44px] rounded-2xl bg-slate-100 dark:bg-night-surface text-xs font-bold text-slate-600 dark:text-slate-300">취소</button>
+        <button type="button" id="btn-confirm-ok" class="min-h-[44px] rounded-2xl bg-indigo-600 text-white text-xs font-bold">확인</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 토스트 알림 -->
+  <div id="toast-container" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 pointer-events-none transition-all duration-200 opacity-0 -translate-y-2">
+    <div id="toast-message" class="px-4 py-2.5 rounded-2xl bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-900 text-xs font-bold shadow-xl whitespace-nowrap">
+      저장되었습니다
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // ==================== 상수 정의 ====================
+      const STORAGE_KEY = 'sleep_tracker_records_v2';
+      const THEME_KEY = 'sleep_tracker_theme';
+      const SYNC_KEY_STORAGE = 'sleep_tracker_sync_key';
+      const IDB_NAME = 'SleepTrackerDB_v1';
+      const IDB_STORE = 'kv';
+      const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+      const CONDITIONS = [
+        { level: 1, label: '매우 나쁨', emoji: '😫', dot: 'bg-rose-500', cellBg: 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/30', active: 'bg-rose-500 text-white border-rose-500 shadow-sm' },
+        { level: 2, label: '피곤함', emoji: '😕', dot: 'bg-orange-500', cellBg: 'bg-orange-50 dark:bg-orange-500/15 border-orange-200 dark:border-orange-500/30', active: 'bg-orange-500 text-white border-orange-500 shadow-sm' },
+        { level: 3, label: '보통', emoji: '😐', dot: 'bg-amber-400', cellBg: 'bg-amber-50 dark:bg-amber-400/15 border-amber-200 dark:border-amber-400/30', active: 'bg-amber-400 text-slate-900 border-amber-400 shadow-sm' },
+        { level: 4, label: '좋음', emoji: '🙂', dot: 'bg-sky-500', cellBg: 'bg-sky-50 dark:bg-sky-500/15 border-sky-200 dark:border-sky-500/30', active: 'bg-sky-500 text-white border-sky-500 shadow-sm' },
+        { level: 5, label: '최상', emoji: '🤩', dot: 'bg-emerald-500', cellBg: 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30', active: 'bg-emerald-500 text-white border-emerald-500 shadow-sm' },
+      ];
+      const TAG_LIST = ['개운함', '오후졸음', '집중잘됨', '중간에깸', '눈아픔', '늦은식사', '운동', '음주', '카페인'];
+
+      // ==================== 앱 상태 ====================
+      const state = {
+        theme: 'dark',
+        records: {},
+        syncKey: '',
+        activeTab: 'record', // 'record' | 'analytics' | 'archive' | 'settings'
+        inputMode: 'condition', // 'bedtime' | 'wake' | 'condition'
+        isAutoMode: true,
+        selectedDate: '',
+        viewYear: new Date().getFullYear(),
+        viewMonth: new Date().getMonth() + 1,
+        pickerYear: new Date().getFullYear(),
+        trendDays: 14,
+      };
+
+      const cloud = {
+        ready: false,
+        db: null,
+        user: null,
+        appId: typeof __app_id !== 'undefined' ? __app_id : 'default-app-id',
+        fs: null,
+        unsub: null,
+      };
+
+      let chartTrend = null;
+      let chartDuration = null;
+      let chartBedtime = null;
+      let chartTag = null;
+      let toastTimer = null;
+
+      // ==================== 날짜/시간 유틸리티 ====================
+      const pad2 = n => String(n).padStart(2, '0');
+      const formatDateKey = (y, m, d) => `${y}-${pad2(m)}-${pad2(d)}`;
+
+      function parseDateKey(key) {
+        const [y, m, d] = key.split('-').map(Number);
+        return new Date(y, m - 1, d);
+      }
+
+      function shiftDateKey(key, deltaDays) {
+        const d = parseDateKey(key);
+        d.setDate(d.getDate() + deltaDays);
+        return formatDateKey(d.getFullYear(), d.getMonth() + 1, d.getDate());
+      }
+
+      function shortMD(key) {
+        const [, m, d] = key.split('-').map(Number);
+        return `${m}/${d}`;
+      }
+
+      function formatKoreanDate(key) {
+        const d = parseDateKey(key);
+        return `${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEKDAYS[d.getDay()]})`;
+      }
+
+      function timeStrToMinutes(str) {
+        if (!str || !/^\d{2}:\d{2}$/.test(str)) return null;
+        const [h, m] = str.split(':').map(Number);
+        return h * 60 + m;
+      }
+
+      function minutesToTimeStr(min) {
+        if (min === null || min === undefined || isNaN(min)) return '-';
+        const norm = ((Math.round(min) % 1440) + 1440) % 1440;
+        return `${pad2(Math.floor(norm / 60))}:${pad2(norm % 60)}`;
+      }
+
+      // 자정 넘김 자동 계산
+      function calcSleepDurationMin(bedtime, wakeTime) {
+        const b = timeStrToMinutes(bedtime);
+        const w = timeStrToMinutes(wakeTime);
+        if (b === null || w === null) return 0;
+        let diff = w - b;
+        if (diff <= 0) diff += 1440;
+        return diff;
+      }
+
+      function formatDurationKo(min) {
+        if (!min || min <= 0) return '-';
+        const h = Math.floor(min / 60);
+        const m = Math.round(min % 60);
+        return m > 0 ? `${h}시간 ${m}분` : `${h}시간`;
+      }
+
+      function formatDurationCompact(min) {
+        if (!min || min <= 0) return '';
+        const h = Math.floor(min / 60);
+        const m = Math.round(min % 60);
+        return m > 0 ? `${h}h${pad2(m)}` : `${h}h`;
+      }
+
+      // 원형 평균(Circular Mean): 자정 전후 취침 시간 평균을 정확하게 계산
+      function calcCircularMean(timeStrings) {
+        const mins = timeStrings.map(timeStrToMinutes).filter(v => v !== null);
+        if (mins.length === 0) return { meanMin: null, R: 0 };
+        let sumSin = 0;
+        let sumCos = 0;
+        mins.forEach(m => {
+          const rad = (m / 1440) * 2 * Math.PI;
+          sumSin += Math.sin(rad);
+          sumCos += Math.cos(rad);
+        });
+        const avgSin = sumSin / mins.length;
+        const avgCos = sumCos / mins.length;
+        const R = Math.hypot(avgSin, avgCos);
+        let angle = Math.atan2(avgSin, avgCos);
+        if (angle < 0) angle += 2 * Math.PI;
+        return { meanMin: (angle / (2 * Math.PI)) * 1440, R };
+      }
+
+      // 현재 시각 기반 생활패턴 자동 모드 컨텍스트
+      function getTimeContext() {
+        const now = new Date();
+        const totalMin = now.getHours() * 60 + now.getMinutes();
+        const todayKey = formatDateKey(now.getFullYear(), now.getMonth() + 1, now.getDate());
+        const tomorrowKey = shiftDateKey(todayKey, 1);
+        const yesterdayKey = shiftDateKey(todayKey, -1);
+        const nowHHMM = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+        const plus15Date = new Date(now.getTime() + 15 * 60000);
+        const plus15HHMM = `${pad2(plus15Date.getHours())}:${pad2(plus15Date.getMinutes())}`;
+
+        let autoMode = 'condition';
+        let autoDate = todayKey;
+        if (totalMin >= 21 * 60 + 30) {
+          autoMode = 'bedtime';
+          autoDate = tomorrowKey;
+        } else if (totalMin < 4 * 60) {
+          autoMode = 'bedtime';
+          autoDate = todayKey;
+        } else if (totalMin < 8 * 60) {
+          autoMode = 'wake';
+          autoDate = todayKey;
+        } else {
+          autoMode = 'condition';
+          autoDate = todayKey;
+        }
+
+        const isLateNight = totalMin >= 21 * 60 + 30;
+        return {
+          todayKey,
+          tomorrowKey,
+          yesterdayKey,
+          nowHHMM,
+          plus15HHMM,
+          autoMode,
+          autoDate,
+          bedtimeDate: isLateNight ? tomorrowKey : todayKey,
+          bedtimeSub: isLateNight ? '내일' : '오늘',
+          wakeDate: todayKey,
+          wakeSub: '오늘',
+          conditionDate: todayKey,
+          conditionSub: '오늘',
+        };
+      }
+
+      // ==================== 토스트 & 커스텀 확인 모달 ====================
+      function showToast(msg) {
+        const wrap = document.getElementById('toast-container');
+        const text = document.getElementById('toast-message');
+        text.textContent = msg;
+        wrap.classList.remove('opacity-0', '-translate-y-2');
+        wrap.classList.add('opacity-100', 'translate-y-0');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          wrap.classList.add('opacity-0', '-translate-y-2');
+          wrap.classList.remove('opacity-100', 'translate-y-0');
+        }, 2300);
+      }
+
+      function showConfirm(title, message, okText = '확인', isDanger = false) {
+        return new Promise(resolve => {
+          const modal = document.getElementById('modal-confirm');
+          document.getElementById('confirm-title').textContent = title;
+          document.getElementById('confirm-message').textContent = message;
+          const okBtn = document.getElementById('btn-confirm-ok');
+          const cancelBtn = document.getElementById('btn-confirm-cancel');
+          okBtn.textContent = okText;
+          okBtn.className = isDanger
+            ? 'min-h-[44px] rounded-2xl bg-rose-600 text-white text-xs font-bold'
+            : 'min-h-[44px] rounded-2xl bg-indigo-600 text-white text-xs font-bold';
+
+          modal.classList.remove('hidden');
+          modal.classList.add('flex');
+
+          const cleanup = result => {
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+            okBtn.onclick = null;
+            cancelBtn.onclick = null;
+            resolve(result);
+          };
+          okBtn.onclick = () => cleanup(true);
+          cancelBtn.onclick = () => cleanup(false);
+        });
+      }
+
+      // ==================== 테마 관리 ====================
+      function applyTheme(theme, persist = true) {
+        state.theme = theme === 'light' ? 'light' : 'dark';
+        const isDark = state.theme === 'dark';
+
+        document.documentElement.classList.toggle('dark', isDark);
+
+        const metaTheme = document.getElementById('meta-theme-color');
+        if (metaTheme) metaTheme.setAttribute('content', isDark ? '#0B1120' : '#F4F6FA');
+        const metaStatus = document.getElementById('meta-status-bar');
+        if (metaStatus) metaStatus.setAttribute('content', isDark ? 'black-translucent' : 'default');
+
+        const headerIcon = document.getElementById('header-theme-icon');
+        if (headerIcon) headerIcon.textContent = isDark ? '☀️' : '🌙';
+
+        const switchBtn = document.getElementById('btn-settings-theme-switch');
+        const knob = document.getElementById('settings-theme-knob');
+        const desc = document.getElementById('settings-theme-desc');
+        if (switchBtn && knob && desc) {
+          switchBtn.setAttribute('aria-checked', String(isDark));
+          switchBtn.className = isDark
+            ? 'relative inline-flex h-8 w-14 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-indigo-600 transition-colors duration-200 ease-in-out focus:outline-none'
+            : 'relative inline-flex h-8 w-14 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-slate-300 transition-colors duration-200 ease-in-out focus:outline-none';
+          knob.className = isDark
+            ? 'pointer-events-none inline-flex h-7 w-7 transform items-center justify-center rounded-full bg-white shadow-md transition duration-200 ease-in-out translate-x-6 text-xs'
+            : 'pointer-events-none inline-flex h-7 w-7 transform items-center justify-center rounded-full bg-white shadow-md transition duration-200 ease-in-out translate-x-0 text-xs';
+          knob.textContent = isDark ? '🌙' : '☀️';
+          desc.textContent = isDark ? '어두운 화면 (다크 모드) 사용 중' : '밝은 화면 (라이트 모드) 사용 중';
+        }
+
+        if (persist) {
+          try { localStorage.setItem(THEME_KEY, state.theme); } catch {}
+          idbSet('theme', state.theme).catch(() => {});
+        }
+
+        if (state.activeTab === 'analytics') {
+          renderAnalytics();
+        }
+      }
+
+      function toggleTheme() {
+        applyTheme(state.theme === 'dark' ? 'light' : 'dark', true);
+      }
+
+      // ==================== 3중 영구 저장소 (Firestore + IndexedDB + localStorage) ====================
+      function setSyncBadge(status) {
+        const badge = document.getElementById('sync-badge');
+        const dot = document.getElementById('sync-dot');
+        const text = document.getElementById('sync-text');
+        if (!badge || !dot || !text) return;
+
+        if (status === 'synced') {
+          badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200/80 dark:border-emerald-400/25 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold transition-colors';
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-500 dark:bg-emerald-400';
+          text.textContent = '클라우드 동기화됨';
+        } else if (status === 'saving') {
+          badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-500/15 border border-amber-200/80 dark:border-amber-400/25 text-amber-700 dark:text-amber-300 text-[11px] font-bold transition-colors';
+          dot.className = 'w-2 h-2 rounded-full bg-amber-500 dark:bg-amber-400 animate-pulse';
+          text.textContent = '저장 중...';
+        } else {
+          badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-50 dark:bg-sky-500/15 border border-sky-200/80 dark:border-sky-400/25 text-sky-700 dark:text-sky-300 text-[11px] font-bold transition-colors';
+          dot.className = 'w-2 h-2 rounded-full bg-sky-500 dark:bg-sky-400';
+          text.textContent = '기기 저장됨';
+        }
+      }
+
+      function openIDB() {
+        return new Promise((resolve, reject) => {
+          if (!('indexedDB' in window)) return reject(new Error('No IDB'));
+          const req = indexedDB.open(IDB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(IDB_STORE)) {
+              db.createObjectStore(IDB_STORE);
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      }
+
+      async function idbGet(key) {
+        try {
+          const db = await openIDB();
+          return await new Promise((resolve, reject) => {
+            const tx = db.transaction(IDB_STORE, 'readonly');
+            const req = tx.objectStore(IDB_STORE).get(key);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+          });
+        } catch {
+          return undefined;
+        }
+      }
+
+      async function idbSet(key, value) {
+        try {
+          const db = await openIDB();
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction(IDB_STORE, 'readwrite');
+            tx.objectStore(IDB_STORE).put(value, key);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          });
+        } catch {}
+      }
+
+      function sanitizeSyncKey(raw) {
+        return String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+      }
+
+      function generateFriendlySyncKey() {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let code = 'SL-';
+        for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+        return code;
+      }
+
+      function getSyncKeyFromUrl() {
+        try {
+          const qKey = new URLSearchParams(window.location.search).get('key');
+          if (qKey) return sanitizeSyncKey(qKey);
+          const hash = window.location.hash || '';
+          const m = hash.match(/key=([^&]+)/i);
+          if (m && m[1]) return sanitizeSyncKey(decodeURIComponent(m[1]));
+        } catch {}
+        return '';
+      }
+
+      function setSyncKeyInUrl(key) {
+        try {
+          if (!key) return;
+          window.history.replaceState(null, '', `#key=${encodeURIComponent(key)}`);
+        } catch {}
+      }
+
+      function updateSyncKeyUI() {
+        const el = document.getElementById('input-sync-key');
+        if (el && document.activeElement !== el) el.value = state.syncKey;
+      }
+
+      function normalizeRecord(raw) {
+        if (!raw || !raw.date) return null;
+        const bedtime = raw.bedtime || '';
+        const wakeTime = raw.wakeTime || raw.waketime || '';
+        const durationMin = calcSleepDurationMin(bedtime, wakeTime) || 0;
+        const condition = raw.condition >= 1 && raw.condition <= 5 ? Number(raw.condition) : null;
+        const tags = Array.isArray(raw.tags) ? raw.tags.filter(t => TAG_LIST.includes(t)) : [];
+        const memo = typeof raw.memo === 'string' ? raw.memo : '';
+        return {
+          date: raw.date,
+          bedtime,
+          wakeTime,
+          durationMin,
+          condition,
+          tags,
+          memo,
+          updatedAt: Number(raw.updatedAt) || Date.now(),
+        };
+      }
+
+      function mergeRecordMaps(localMap, remoteMap) {
+        const merged = {};
+        const allKeys = new Set([...Object.keys(localMap || {}), ...Object.keys(remoteMap || {})]);
+        let changed = false;
+
+        allKeys.forEach(dateKey => {
+          const l = normalizeRecord(localMap?.[dateKey]);
+          const r = normalizeRecord(remoteMap?.[dateKey]);
+          if (l && r) {
+            if ((r.updatedAt || 0) > (l.updatedAt || 0)) {
+              merged[dateKey] = r;
+              changed = true;
+            } else {
+              merged[dateKey] = l;
+            }
+          } else if (r) {
+            merged[dateKey] = r;
+            changed = true;
+          } else if (l) {
+            merged[dateKey] = l;
+          }
+        });
+        return { merged, changed };
+      }
+
+      function loadFromLocalStorage() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return {};
+          const parsed = JSON.parse(raw);
+          const result = {};
+          if (parsed && typeof parsed === 'object') {
+            Object.values(parsed).forEach(item => {
+              const norm = normalizeRecord(item);
+              if (norm) result[norm.date] = norm;
+            });
+          }
+          return result;
+        } catch {
+          return {};
+        }
+      }
+
+      function persistToLocalLayers() {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.records)); } catch {}
+        idbSet('records', state.records).catch(() => {});
+      }
+
+      async function pushToCloud(allowEmptyOverwrite = false) {
+        if (!cloud.ready || !cloud.user || !cloud.db || !cloud.fs || !state.syncKey) return;
+        const count = Object.keys(state.records).length;
+        if (count === 0 && !allowEmptyOverwrite) return;
+
+        try {
+          setSyncBadge('saving');
+          const { doc, setDoc } = cloud.fs;
+          const vaultRef = doc(cloud.db, 'artifacts', cloud.appId, 'public', 'data', 'sleep_tracker_vaults', state.syncKey);
+          await setDoc(vaultRef, {
+            syncKey: state.syncKey,
+            records: state.records,
+            updatedAt: Date.now(),
+          }, { merge: false });
+          setSyncBadge('synced');
+        } catch {
+          setSyncBadge('local');
+        }
+      }
+
+      function persistAll(allowEmptyOverwrite = false) {
+        persistToLocalLayers();
+        if (cloud.ready && cloud.user) {
+          pushToCloud(allowEmptyOverwrite);
+        }
+      }
+
+      async function pullAndSubscribeCloud(syncKey) {
+        if (!cloud.ready || !cloud.user || !cloud.db || !cloud.fs || !syncKey) return;
+        const { doc, getDoc, onSnapshot } = cloud.fs;
+
+        if (cloud.unsub) {
+          try { cloud.unsub(); } catch {}
+          cloud.unsub = null;
+        }
+
+        const vaultRef = doc(cloud.db, 'artifacts', cloud.appId, 'public', 'data', 'sleep_tracker_vaults', syncKey);
+
+        try {
+          const snap = await getDoc(vaultRef);
+          const remoteRecords = snap.exists() ? (snap.data()?.records || {}) : {};
+          const localCount = Object.keys(state.records).length;
+          const remoteCount = Object.keys(remoteRecords).length;
+
+          const { merged, changed } = mergeRecordMaps(state.records, remoteRecords);
+          if (changed) {
+            state.records = merged;
+            persistToLocalLayers();
+            renderAll();
+          }
+
+          const mergedCount = Object.keys(merged).length;
+          if (mergedCount > 0 && (localCount > 0 || mergedCount > remoteCount)) {
+            await pushToCloud(false);
+          } else {
+            setSyncBadge('synced');
+          }
+
+          cloud.unsub = onSnapshot(vaultRef, liveSnap => {
+            if (!liveSnap.exists()) return;
+            const liveRemote = liveSnap.data()?.records || {};
+            const res = mergeRecordMaps(state.records, liveRemote);
+            if (res.changed) {
+              state.records = res.merged;
+              persistToLocalLayers();
+              renderAll();
+            }
+            setSyncBadge('synced');
+          }, () => {
+            setSyncBadge('local');
+          });
+        } catch {
+          setSyncBadge('local');
+        }
+      }
+
+      async function initCloudSyncWithTimeout(timeoutMs = 5000) {
+        if (typeof __firebase_config === 'undefined' || !__firebase_config) {
+          setSyncBadge('local');
+          return;
+        }
+
+        const initTask = (async () => {
+          const firebaseConfig = typeof __firebase_config === 'string'
+            ? JSON.parse(__firebase_config)
+            : __firebase_config;
+
+          const [appMod, authMod, fsMod] = await Promise.all([
+            import('https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js'),
+            import('https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js'),
+            import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js'),
+          ]);
+
+          const app = appMod.initializeApp(firebaseConfig);
+          const auth = authMod.getAuth(app);
+          const db = fsMod.getFirestore(app);
+
+          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+            await authMod.signInWithCustomToken(auth, __initial_auth_token);
+          } else {
+            await authMod.signInAnonymously(auth);
+          }
+
+          cloud.db = db;
+          cloud.user = auth.currentUser;
+          cloud.fs = fsMod;
+          cloud.ready = Boolean(cloud.user);
+
+          if (cloud.ready) {
+            await pullAndSubscribeCloud(state.syncKey);
+          } else {
+            setSyncBadge('local');
+          }
+        })();
+
+        const timeoutTask = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('Cloud sync timeout')), timeoutMs)
+        );
+
+        try {
+          await Promise.race([initTask, timeoutTask]);
+        } catch {
+          if (!cloud.ready) setSyncBadge('local');
+        }
+      }
+
+      function isRecordEmpty(rec) {
+        return !rec.bedtime && !rec.wakeTime && !rec.condition && (!rec.tags || rec.tags.length === 0) && !rec.memo;
+      }
+
+      function saveRecord(dateKey, patch) {
+        const prev = state.records[dateKey] || {
+          date: dateKey,
+          bedtime: '',
+          wakeTime: '',
+          durationMin: 0,
+          condition: null,
+          tags: [],
+          memo: '',
+          updatedAt: Date.now(),
+        };
+        const next = normalizeRecord({ ...prev, ...patch, date: dateKey, updatedAt: Date.now() });
+
+        if (isRecordEmpty(next)) {
+          deleteRecord(dateKey);
+          return;
+        }
+
+        state.records[dateKey] = next;
+        persistAll(false);
+        renderAll();
+      }
+
+      function deleteRecord(dateKey) {
+        if (!state.records[dateKey]) return;
+        delete state.records[dateKey];
+        persistAll(true);
+        renderAll();
+      }
+
+      // ==================== 렌더링: 입력 카드 ====================
+      function renderInputCard() {
+        const ctx = getTimeContext();
+        const rec = state.records[state.selectedDate] || { bedtime: '', wakeTime: '', durationMin: 0, condition: null, tags: [], memo: '' };
+
+        const modeTitleMap = { bedtime: '🌙 취침 모드', wake: '☀️ 기상 모드', condition: '✨ 컨디션 모드' };
+        document.getElementById('header-mode-pill').textContent = `${modeTitleMap[state.inputMode]} · ${ctx.nowHHMM}`;
+
+        document.getElementById('tab-sub-bedtime').textContent = ctx.bedtimeSub;
+        document.getElementById('tab-sub-wake').textContent = ctx.wakeSub;
+        document.getElementById('tab-sub-condition').textContent = ctx.conditionSub;
+
+        document.querySelectorAll('.mode-tab-btn').forEach(btn => {
+          const active = btn.dataset.mode === state.inputMode;
+          btn.className = active
+            ? 'mode-tab-btn min-h-[44px] py-1.5 px-1 rounded-xl text-xs font-bold transition flex flex-col items-center justify-center leading-tight bg-white dark:bg-night-card text-indigo-600 dark:text-indigo-400 shadow-sm'
+            : 'mode-tab-btn min-h-[44px] py-1.5 px-1 rounded-xl text-xs font-bold transition flex flex-col items-center justify-center leading-tight text-slate-500 dark:text-slate-400';
+        });
+
+        const bannerText = document.getElementById('auto-mode-banner-text');
+        const resetBtn = document.getElementById('btn-reset-auto-mode');
+        if (state.isAutoMode) {
+          if (state.inputMode === 'bedtime' && state.selectedDate === ctx.tomorrowKey) {
+            bannerText.textContent = `🌙 취침 모드 · 내일(${shortMD(ctx.tomorrowKey)}) 기록 자동 선택`;
+          } else if (state.inputMode === 'bedtime') {
+            bannerText.textContent = `🌙 취침 모드 · 오늘(${shortMD(ctx.todayKey)}) 기상 예정일`;
+          } else if (state.inputMode === 'wake') {
+            bannerText.textContent = `☀️ 기상 모드 · 오늘(${shortMD(ctx.todayKey)}) 기상 기록`;
+          } else {
+            bannerText.textContent = `✨ 컨디션 모드 · 오늘(${shortMD(ctx.todayKey)}) 수시 기록`;
+          }
+          resetBtn.classList.add('hidden');
+        } else {
+          bannerText.textContent = `수동 전환 · ${modeTitleMap[state.inputMode]} (${shortMD(state.selectedDate)})`;
+          resetBtn.classList.remove('hidden');
+        }
+
+        document.getElementById('selected-date-label').textContent = formatKoreanDate(state.selectedDate);
+        const relPill = document.getElementById('selected-date-rel-pill');
+        if (state.selectedDate === ctx.todayKey) {
+          relPill.textContent = '오늘';
+          relPill.className = 'px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300';
+        } else if (state.selectedDate === ctx.tomorrowKey) {
+          relPill.textContent = '내일';
+          relPill.className = 'px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 dark:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300';
+        } else if (state.selectedDate === ctx.yesterdayKey) {
+          relPill.textContent = '어제';
+          relPill.className = 'px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-200 dark:bg-night-surface text-slate-700 dark:text-slate-300';
+        } else {
+          relPill.textContent = state.selectedDate.slice(0, 4);
+          relPill.className = 'px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-night-surface text-slate-500 dark:text-slate-400';
+        }
+
+        document.getElementById('panel-bedtime').classList.toggle('hidden', state.inputMode !== 'bedtime');
+        document.getElementById('panel-wake').classList.toggle('hidden', state.inputMode !== 'wake');
+        document.getElementById('panel-condition').classList.toggle('hidden', state.inputMode !== 'condition');
+
+        document.getElementById('label-sleep-now').textContent = `지금 잠들기 (${ctx.nowHHMM})`;
+        document.getElementById('label-sleep-plus15').textContent = ctx.plus15HHMM;
+        document.getElementById('label-wake-now').textContent = `지금 일어났어요 (${ctx.nowHHMM})`;
+
+        // 입력값 동기화 (취침 미기록 시 공백 "" 유지)
+        document.getElementById('input-bedtime').value = rec.bedtime || '';
+        document.getElementById('input-waketime').value = rec.wakeTime || '';
+        document.getElementById('input-bedtime-in-wake').value = rec.bedtime || '';
+        const memoEl = document.getElementById('input-memo');
+        if (document.activeElement !== memoEl) memoEl.value = rec.memo || '';
+
+        const wakeStatusEl = document.getElementById('wake-bedtime-status');
+        if (rec.bedtime) {
+          wakeStatusEl.className = 'px-3 py-2.5 rounded-2xl text-xs font-medium leading-relaxed bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-100 dark:border-indigo-400/25 text-indigo-800 dark:text-indigo-200';
+          wakeStatusEl.innerHTML = `🌙 어젯밤 취침 <strong>${rec.bedtime}</strong> 기록됨 · 기상 버튼을 누르면 총 수면시간이 자동 계산됩니다.`;
+        } else {
+          wakeStatusEl.className = 'px-3 py-2.5 rounded-2xl text-xs font-medium leading-relaxed bg-amber-50 dark:bg-amber-500/15 border border-amber-200/80 dark:border-amber-400/25 text-amber-900 dark:text-amber-200';
+          wakeStatusEl.textContent = '어젯밤 취침 기록이 비어 있어요. 기상 시간만 먼저 저장하고 나중에 직접 입력할 수 있어요.';
+        }
+
+        const condSummary = document.getElementById('cond-sleep-summary');
+        if (rec.bedtime && rec.wakeTime) {
+          condSummary.textContent = `${rec.bedtime} → ${rec.wakeTime} · ${formatDurationKo(rec.durationMin)}`;
+        } else if (rec.bedtime && !rec.wakeTime) {
+          condSummary.textContent = `🌙 ${rec.bedtime} 취침 (기상 미입력)`;
+        } else if (!rec.bedtime && rec.wakeTime) {
+          condSummary.textContent = `취침 미입력 → ☀️ ${rec.wakeTime} 기상`;
+        } else {
+          condSummary.textContent = '아직 수면 기록이 없어요';
+        }
+
+        const condContainer = document.getElementById('condition-buttons');
+        document.getElementById('btn-clear-condition').classList.toggle('hidden', !rec.condition);
+        condContainer.innerHTML = CONDITIONS.map(c => {
+          const isSelected = rec.condition === c.level;
+          const cls = isSelected
+            ? `${c.active} scale-[1.03]`
+            : 'bg-day-surface dark:bg-night-surface text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-white/[0.08] hover:bg-slate-200/60 dark:hover:bg-slate-700';
+          return `
+            <button type="button" data-cond="${c.level}"
+              class="cond-btn min-h-[58px] flex flex-col items-center justify-center py-2 px-1 rounded-2xl border transition active:scale-95 ${cls}">
+              <span class="text-lg leading-none mb-1">${c.emoji}</span>
+              <span class="text-[10px] font-bold whitespace-nowrap">${c.label}</span>
+            </button>
+          `;
+        }).join('');
+
+        condContainer.querySelectorAll('.cond-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const lvl = Number(btn.dataset.cond);
+            const nextCond = rec.condition === lvl ? null : lvl;
+            saveRecord(state.selectedDate, { condition: nextCond });
+            showToast(nextCond ? `컨디션 '${CONDITIONS[nextCond - 1].label}' 저장됨` : '컨디션 선택 해제됨');
+          });
+        });
+
+        const tagContainer = document.getElementById('tag-chips');
+        const activeTags = Array.isArray(rec.tags) ? rec.tags : [];
+        tagContainer.innerHTML = TAG_LIST.map(tag => {
+          const isOn = activeTags.includes(tag);
+          const cls = isOn
+            ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
+            : 'bg-slate-100 dark:bg-night-surface text-slate-600 dark:text-slate-300 border-transparent dark:border-white/[0.06] hover:bg-slate-200/70 dark:hover:bg-slate-700';
+          return `
+            <button type="button" data-tag="${tag}"
+              class="tag-btn min-h-[36px] px-3 py-1 rounded-xl text-xs font-bold border transition active:scale-95 ${cls}">
+              #${tag}
+            </button>
+          `;
+        }).join('');
+
+        tagContainer.querySelectorAll('.tag-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const tag = btn.dataset.tag;
+            const nextTags = activeTags.includes(tag)
+              ? activeTags.filter(t => t !== tag)
+              : [...activeTags, tag];
+            saveRecord(state.selectedDate, { tags: nextTags });
+          });
+        });
+
+        const previewEl = document.getElementById('sleep-span-preview');
+        if (rec.bedtime && rec.wakeTime) {
+          const bMin = timeStrToMinutes(rec.bedtime);
+          const wMin = timeStrToMinutes(rec.wakeTime);
+          const bedDateKey = bMin >= wMin ? shiftDateKey(state.selectedDate, -1) : state.selectedDate;
+          previewEl.textContent = `${shortMD(bedDateKey)} ${rec.bedtime} → ${shortMD(state.selectedDate)} ${rec.wakeTime} · 총 ${formatDurationKo(rec.durationMin)}`;
+          previewEl.className = 'text-xs font-bold text-indigo-600 dark:text-indigo-400 leading-snug';
+        } else if (rec.bedtime && !rec.wakeTime) {
+          previewEl.textContent = `🌙 ${rec.bedtime} 취침 저장됨 · 기상 시간 대기 중`;
+          previewEl.className = 'text-xs font-semibold text-indigo-600 dark:text-indigo-400 leading-snug';
+        } else if (!rec.bedtime && rec.wakeTime) {
+          previewEl.textContent = `☀️ ${rec.wakeTime} 기상 저장됨 · 취침 시간 미입력`;
+          previewEl.className = 'text-xs font-semibold text-amber-700 dark:text-amber-400 leading-snug';
+        } else {
+          previewEl.textContent = '수면 시간이나 컨디션을 기록해보세요';
+          previewEl.className = 'text-xs font-medium text-slate-400 dark:text-slate-500 leading-snug';
+        }
+
+        document.getElementById('btn-delete-record').classList.toggle('hidden', !state.records[state.selectedDate]);
+      }
+
+      // ==================== 렌더링: 만년형 월간 달력 ====================
+      function renderCalendar() {
+        const y = state.viewYear;
+        const m = state.viewMonth;
+        const ctx = getTimeContext();
+        document.getElementById('calendar-ym-label').textContent = `${y}년 ${m}월`;
+
+        const firstDay = new Date(y, m - 1, 1).getDay();
+        const daysInMonth = new Date(y, m, 0).getDate();
+        const grid = document.getElementById('calendar-grid');
+
+        let html = '';
+        for (let i = 0; i < firstDay; i++) html += `<div class="h-[62px]"></div>`;
+
+        const monthRecords = [];
+        for (let d = 1; d <= daysInMonth; d++) {
+          const key = formatDateKey(y, m, d);
+          const rec = state.records[key];
+          if (rec) monthRecords.push(rec);
+
+          const isSelected = key === state.selectedDate;
+          const isToday = key === ctx.todayKey;
+          const dow = (firstDay + d - 1) % 7;
+
+          let dayNumColor = 'text-slate-700 dark:text-slate-200';
+          if (dow === 0) dayNumColor = 'text-rose-500 dark:text-rose-400';
+          else if (dow === 6) dayNumColor = 'text-sky-500 dark:text-sky-400';
+
+          const condObj = rec && rec.condition ? CONDITIONS.find(c => c.level === rec.condition) : null;
+          let cellBg = 'bg-slate-50/80 dark:bg-night-surface/60 border-slate-100 dark:border-white/[0.05]';
+          if (condObj) cellBg = condObj.cellBg;
+
+          const ringCls = isSelected
+            ? 'ring-2 ring-indigo-500 ring-offset-1 ring-offset-white dark:ring-offset-night-card z-10'
+            : isToday
+              ? 'ring-1 ring-indigo-400/70'
+              : '';
+
+          let contentHtml = '';
+          if (rec) {
+            const hasTagsOrMemo = (rec.tags && rec.tags.length > 0) || Boolean(rec.memo);
+            if (rec.bedtime && rec.wakeTime && rec.durationMin > 0) {
+              contentHtml = `
+                <span class="text-[10px] font-extrabold text-slate-800 dark:text-slate-100 leading-none mt-0.5">${formatDurationCompact(rec.durationMin)}</span>
+                <div class="flex items-center gap-0.5 mt-1">
+                  ${condObj ? `<span class="w-2 h-2 rounded-full ${condObj.dot}"></span>` : '<span class="w-2 h-2 rounded-full border border-dashed border-slate-400"></span>'}
+                  ${hasTagsOrMemo ? '<span class="w-1 h-1 rounded-full bg-indigo-500 dark:bg-indigo-400"></span>' : ''}
+                </div>
+              `;
+            } else if (rec.bedtime && !rec.wakeTime) {
+              contentHtml = `
+                <span class="text-[9px] font-bold text-indigo-600 dark:text-indigo-300 leading-none mt-0.5">🌙${rec.bedtime}</span>
+                ${condObj ? `<span class="w-2 h-2 rounded-full ${condObj.dot} mt-1"></span>` : ''}
+              `;
+            } else if (!rec.bedtime && rec.wakeTime) {
+              contentHtml = `
+                <span class="text-[9px] font-bold text-amber-700 dark:text-amber-300 leading-none mt-0.5">☀️${rec.wakeTime}</span>
+                <div class="flex items-center gap-0.5 mt-1">
+                  <span class="w-2 h-2 rounded-full bg-amber-400 ring-1 ring-amber-500" title="취침 미입력"></span>
+                  ${condObj ? `<span class="w-2 h-2 rounded-full ${condObj.dot}"></span>` : ''}
+                </div>
+              `;
+            } else if (condObj) {
+              contentHtml = `
+                <span class="text-xs leading-none mt-0.5">${condObj.emoji}</span>
+                ${hasTagsOrMemo ? '<span class="w-1 h-1 rounded-full bg-indigo-500 dark:bg-indigo-400 mt-0.5"></span>' : ''}
+              `;
+            } else if (hasTagsOrMemo) {
+              contentHtml = `<span class="w-1.5 h-1.5 rounded-full bg-indigo-400 mt-1.5"></span>`;
+            }
+          }
+
+          html += `
+            <button type="button" data-date="${key}"
+              class="cal-cell h-[62px] rounded-2xl border p-1 flex flex-col items-center justify-start transition active:scale-95 ${cellBg} ${ringCls}">
+              <span class="text-[11px] font-bold leading-tight ${isToday ? 'text-indigo-600 dark:text-indigo-400 underline decoration-2 underline-offset-2' : dayNumColor}">${d}</span>
+              ${contentHtml}
+            </button>
+          `;
+        }
+
+        grid.innerHTML = html;
+
+        grid.querySelectorAll('.cal-cell').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.isAutoMode = false;
+            state.selectedDate = btn.dataset.date;
+            renderAll();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          });
+        });
+
+        document.getElementById('summary-days').textContent = `${monthRecords.length}일`;
+        const withDur = monthRecords.filter(r => r.durationMin > 0);
+        document.getElementById('summary-avg-sleep').textContent = withDur.length
+          ? `${(withDur.reduce((a, r) => a + r.durationMin, 0) / withDur.length / 60).toFixed(1)}h`
+          : '-';
+
+        const bedMean = calcCircularMean(monthRecords.map(r => r.bedtime));
+        const wakeMean = calcCircularMean(monthRecords.map(r => r.wakeTime));
+        document.getElementById('summary-avg-times').innerHTML = (bedMean.meanMin !== null && wakeMean.meanMin !== null)
+          ? `${minutesToTimeStr(bedMean.meanMin)}<br>${minutesToTimeStr(wakeMean.meanMin)}`
+          : '-';
+
+        const withCond = monthRecords.filter(r => r.condition);
+        document.getElementById('summary-avg-cond').textContent = withCond.length
+          ? `${(withCond.reduce((a, r) => a + r.condition, 0) / withCond.length).toFixed(1)}/5`
+          : '-';
+      }
+
+      // ==================== 렌더링: 패턴 분석 ====================
+      function renderAnalytics() {
+        const all = Object.values(state.records).sort((a, b) => a.date.localeCompare(b.date));
+        const goodDays = all.filter(r => r.condition >= 4 && r.durationMin > 0);
+
+        document.getElementById('golden-sample-badge').textContent = `${all.length}일 분석`;
+
+        if (goodDays.length > 0) {
+          const avgGoodMin = goodDays.reduce((a, r) => a + r.durationMin, 0) / goodDays.length;
+          const bedGood = calcCircularMean(goodDays.map(r => r.bedtime));
+          const wakeGood = calcCircularMean(goodDays.map(r => r.wakeTime));
+          document.getElementById('golden-duration').textContent = formatDurationKo(avgGoodMin);
+          document.getElementById('golden-times').textContent = `${minutesToTimeStr(bedGood.meanMin)} ~ ${minutesToTimeStr(wakeGood.meanMin)}`;
+          document.getElementById('golden-insight-text').textContent =
+            `컨디션이 좋았던 날(${goodDays.length}일)은 평균 ${formatDurationKo(avgGoodMin)} 주무셨고, ${minutesToTimeStr(bedGood.meanMin)} 취침 ~ ${minutesToTimeStr(wakeGood.meanMin)} 기상 패턴이 가장 잘 맞았어요!`;
+        } else {
+          document.getElementById('golden-duration').textContent = '-';
+          document.getElementById('golden-times').textContent = '-';
+          document.getElementById('golden-insight-text').textContent =
+            '컨디션이 "좋음" 이상인 수면 기록이 쌓이면 원형 평균 알고리즘으로 나만의 최적 수면 골든존을 계산해드려요.';
+        }
+
+        const withDur = all.filter(r => r.durationMin > 0);
+        document.getElementById('overall-avg-sleep').textContent = withDur.length
+          ? formatDurationKo(withDur.reduce((a, r) => a + r.durationMin, 0) / withDur.length)
+          : '-';
+
+        const bedAll = calcCircularMean(all.map(r => r.bedtime));
+        const wakeAll = calcCircularMean(all.map(r => r.wakeTime));
+        document.getElementById('overall-avg-bed').textContent = minutesToTimeStr(bedAll.meanMin);
+
+        if (all.filter(r => r.bedtime && r.wakeTime).length >= 2) {
+          const avgR = (bedAll.R + wakeAll.R) / 2;
+          const score = Math.min(100, Math.max(0, Math.round(Math.pow(avgR, 2) * 100)));
+          document.getElementById('regularity-score').textContent = `${score}점`;
+        } else {
+          document.getElementById('regularity-score').textContent = '-';
+        }
+
+        if (typeof Chart === 'undefined') return;
+
+        const isDark = state.theme === 'dark';
+        const axisColor = isDark ? '#94A3B8' : '#64748B';
+        const gridColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.08)';
+        const commonTooltip = {
+          backgroundColor: isDark ? '#1E293B' : '#0F172A',
+          titleColor: '#F8FAFC',
+          bodyColor: '#E2E8F0',
+          borderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.1)',
+          borderWidth: 1,
+          padding: 10,
+          cornerRadius: 10,
+        };
+
+        // 1. 일별 추이 차트
+        const recent = all.slice(-state.trendDays);
+        const hasTrend = recent.length >= 2;
+        document.getElementById('empty-chart-trend').classList.toggle('hidden', hasTrend);
+        document.getElementById('wrap-chart-trend').classList.toggle('hidden', !hasTrend);
+        if (chartTrend) { chartTrend.destroy(); chartTrend = null; }
+        if (hasTrend) {
+          chartTrend = new Chart(document.getElementById('chart-daily-trend'), {
+            type: 'bar',
+            data: {
+              labels: recent.map(r => r.date.slice(5)),
+              datasets: [
+                {
+                  type: 'bar',
+                  label: '수면(시간)',
+                  data: recent.map(r => r.durationMin ? Number((r.durationMin / 60).toFixed(1)) : null),
+                  backgroundColor: isDark ? 'rgba(129, 140, 248, 0.35)' : 'rgba(99, 102, 241, 0.28)',
+                  borderColor: isDark ? '#818CF8' : '#6366F1',
+                  borderWidth: 1,
+                  borderRadius: 6,
+                  yAxisID: 'y',
+                },
+                {
+                  type: 'line',
+                  label: '컨디션',
+                  data: recent.map(r => r.condition || null),
+                  borderColor: '#10B981',
+                  backgroundColor: '#10B981',
+                  tension: 0.35,
+                  pointRadius: 3,
+                  yAxisID: 'y1',
+                }
+              ]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              interaction: { mode: 'index', intersect: false },
+              plugins: {
+                legend: { labels: { color: axisColor, boxWidth: 10, font: { size: 11 } } },
+                tooltip: commonTooltip,
+              },
+              scales: {
+                y: { position: 'left', min: 0, max: 12, ticks: { color: axisColor, font: { size: 10 } }, grid: { color: gridColor } },
+                y1: { position: 'right', min: 0, max: 5, ticks: { stepSize: 1, color: '#10B981', font: { size: 10 } }, grid: { display: false } },
+                x: { ticks: { color: axisColor, font: { size: 10 }, maxRotation: 0, autoSkip: true }, grid: { display: false } }
+              }
+            }
+          });
+        }
+
+        // 2. 수면시간 구간별 평균 컨디션
+        const durPairs = all.filter(r => r.durationMin > 0 && r.condition);
+        document.getElementById('empty-chart-dur').classList.toggle('hidden', durPairs.length >= 2);
+        document.getElementById('wrap-chart-dur').classList.toggle('hidden', durPairs.length < 2);
+        if (chartDuration) { chartDuration.destroy(); chartDuration = null; }
+        if (durPairs.length >= 2) {
+          const buckets = [
+            { label: '<6시간', min: 0, max: 360, sum: 0, count: 0 },
+            { label: '6~7시간', min: 360, max: 420, sum: 0, count: 0 },
+            { label: '7~8시간', min: 420, max: 480, sum: 0, count: 0 },
+            { label: '8시간+', min: 480, max: 9999, sum: 0, count: 0 },
+          ];
+          durPairs.forEach(r => {
+            const b = buckets.find(x => r.durationMin >= x.min && r.durationMin < x.max);
+            if (b) { b.sum += r.condition; b.count++; }
+          });
+          chartDuration = new Chart(document.getElementById('chart-duration-cond'), {
+            type: 'bar',
+            data: {
+              labels: buckets.map(b => `${b.label} (${b.count})`),
+              datasets: [{
+                label: '평균 컨디션',
+                data: buckets.map(b => b.count ? Number((b.sum / b.count).toFixed(2)) : 0),
+                backgroundColor: ['#F43F5E', '#FB923C', '#10B981', '#38BDF8'],
+                borderRadius: 8,
+                maxBarThickness: 40,
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: { legend: { display: false }, tooltip: commonTooltip },
+              scales: {
+                y: { min: 0, max: 5, ticks: { stepSize: 1, color: axisColor }, grid: { color: gridColor } },
+                x: { ticks: { color: axisColor, font: { size: 10 } }, grid: { display: false } }
+              }
+            }
+          });
+        }
+
+        // 3. 취침 시간대별 평균 컨디션
+        const bedPairs = all.filter(r => r.bedtime && r.condition);
+        document.getElementById('empty-chart-bed').classList.toggle('hidden', bedPairs.length >= 2);
+        document.getElementById('wrap-chart-bed').classList.toggle('hidden', bedPairs.length < 2);
+        if (chartBedtime) { chartBedtime.destroy(); chartBedtime = null; }
+        if (bedPairs.length >= 2) {
+          const slots = [
+            { label: '~22시', sum: 0, count: 0 },
+            { label: '22~23시', sum: 0, count: 0 },
+            { label: '23~24시', sum: 0, count: 0 },
+            { label: '0~1시', sum: 0, count: 0 },
+            { label: '1시~', sum: 0, count: 0 },
+          ];
+          bedPairs.forEach(r => {
+            let m = timeStrToMinutes(r.bedtime);
+            if (m === null) return;
+            if (m < 720) m += 1440;
+            const idx = m < 1320 ? 0 : m < 1380 ? 1 : m < 1440 ? 2 : m < 1500 ? 3 : 4;
+            slots[idx].sum += r.condition;
+            slots[idx].count++;
+          });
+          chartBedtime = new Chart(document.getElementById('chart-bedtime-cond'), {
+            type: 'bar',
+            data: {
+              labels: slots.map(s => `${s.label} (${s.count})`),
+              datasets: [{
+                label: '평균 컨디션',
+                data: slots.map(s => s.count ? Number((s.sum / s.count).toFixed(2)) : 0),
+                backgroundColor: ['#10B981', '#38BDF8', '#818CF8', '#FB923C', '#F43F5E'],
+                borderRadius: 8,
+                maxBarThickness: 36,
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: { legend: { display: false }, tooltip: commonTooltip },
+              scales: {
+                y: { min: 0, max: 5, ticks: { stepSize: 1, color: axisColor }, grid: { color: gridColor } },
+                x: { ticks: { color: axisColor, font: { size: 10 } }, grid: { display: false } }
+              }
+            }
+          });
+        }
+
+        // 4. 컨디션 태그별 영향 분석
+        const taggedRecords = all.filter(r => r.tags && r.tags.length > 0);
+        document.getElementById('empty-chart-tag').classList.toggle('hidden', taggedRecords.length >= 2);
+        document.getElementById('wrap-chart-tag').classList.toggle('hidden', taggedRecords.length < 2);
+        if (chartTag) { chartTag.destroy(); chartTag = null; }
+        if (taggedRecords.length >= 2) {
+          const stats = TAG_LIST.map(tag => {
+            const matched = all.filter(r => r.tags && r.tags.includes(tag));
+            const withC = matched.filter(r => r.condition);
+            const avg = withC.length ? Number((withC.reduce((a, r) => a + r.condition, 0) / withC.length).toFixed(2)) : 0;
+            return { tag, count: matched.length, avg };
+          }).sort((a, b) => b.avg - a.avg || b.count - a.count);
+
+          chartTag = new Chart(document.getElementById('chart-tag-impact'), {
+            type: 'bar',
+            data: {
+              labels: stats.map(s => `#${s.tag} (${s.count})`),
+              datasets: [{
+                label: '평균 컨디션',
+                data: stats.map(s => s.avg),
+                backgroundColor: stats.map(s => s.avg >= 4 ? '#10B981' : s.avg >= 3 ? '#38BDF8' : s.avg >= 2 ? '#FB923C' : '#F43F5E'),
+                borderRadius: 6,
+                maxBarThickness: 18,
+              }]
+            },
+            options: {
+              indexAxis: 'y',
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: { legend: { display: false }, tooltip: commonTooltip },
+              scales: {
+                x: { min: 0, max: 5, ticks: { stepSize: 1, color: axisColor }, grid: { color: gridColor } },
+                y: { ticks: { color: axisColor, font: { size: 11 } }, grid: { display: false } }
+              }
+            }
+          });
+        }
+      }
+
+      // ==================== 렌더링: 월별 모아보기 ====================
+      function renderArchive() {
+        const container = document.getElementById('monthly-archive-list');
+        const groups = {};
+        Object.values(state.records).forEach(r => {
+          const ym = r.date.slice(0, 7);
+          if (!groups[ym]) groups[ym] = [];
+          groups[ym].push(r);
+        });
+
+        const months = Object.keys(groups).sort((a, b) => b.localeCompare(a));
+        if (months.length === 0) {
+          container.innerHTML = `
+            <div class="bg-day-card dark:bg-night-card rounded-3xl p-8 text-center border border-slate-200/80 dark:border-white/[0.08]">
+              <div class="text-2xl mb-2">📅</div>
+              <div class="text-sm font-bold text-slate-800 dark:text-slate-100 mb-1">아직 쌓인 월별 기록이 없어요</div>
+              <p class="text-xs text-slate-500 dark:text-slate-400">기록이 쌓이면 이곳에 월별 미니 달력이 자동으로 만들어집니다.</p>
+            </div>
+          `;
+          return;
+        }
+
+        container.innerHTML = months.map(ym => {
+          const list = groups[ym];
+          const [y, m] = ym.split('-').map(Number);
+          const withDur = list.filter(r => r.durationMin > 0);
+          const avgSleep = withDur.length ? `${(withDur.reduce((a, r) => a + r.durationMin, 0) / withDur.length / 60).toFixed(1)}시간` : '-';
+          const withCond = list.filter(r => r.condition);
+          const avgCond = withCond.length ? `${(withCond.reduce((a, r) => a + r.condition, 0) / withCond.length).toFixed(1)}/5` : '-';
+
+          const firstDay = new Date(y, m - 1, 1).getDay();
+          const daysInMonth = new Date(y, m, 0).getDate();
+          let miniCells = '';
+          for (let i = 0; i < firstDay; i++) miniCells += `<div class="h-5"></div>`;
+          for (let d = 1; d <= daysInMonth; d++) {
+            const rec = state.records[formatDateKey(y, m, d)];
+            let cls = 'bg-slate-100 dark:bg-night-surface text-slate-400 dark:text-slate-500';
+            if (rec) {
+              const c = CONDITIONS.find(x => x.level === rec.condition);
+              cls = c ? `${c.dot} text-white font-bold` : 'bg-indigo-200 dark:bg-indigo-500/40 text-indigo-800 dark:text-indigo-200 font-bold';
+            }
+            miniCells += `<div class="h-5 rounded-md flex items-center justify-center text-[9px] ${cls}">${d}</div>`;
+          }
+
+          return `
+            <button type="button" data-ym="${ym}"
+              class="archive-card w-full text-left bg-day-card dark:bg-night-card rounded-3xl p-4 shadow-sm dark:shadow-none border border-slate-200/80 dark:border-white/[0.08] hover:border-indigo-400 active:scale-[0.99] transition">
+              <div class="flex items-center justify-between mb-3">
+                <div class="text-base font-extrabold text-slate-900 dark:text-slate-100">${y}년 ${m}월 <span class="text-xs font-semibold text-slate-400 ml-1">${list.length}일</span></div>
+                <div class="text-right">
+                  <div class="text-xs font-extrabold text-indigo-600 dark:text-indigo-400">평균 ${avgSleep}</div>
+                  <div class="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">컨디션 ${avgCond}</div>
+                </div>
+              </div>
+              <div class="grid grid-cols-7 gap-1 text-center text-[9px] font-bold text-slate-400 mb-1">
+                <div class="text-rose-400">일</div><div>월</div><div>화</div><div>수</div><div>목</div><div>금</div><div class="text-sky-400">토</div>
+              </div>
+              <div class="grid grid-cols-7 gap-1">${miniCells}</div>
+            </button>
+          `;
+        }).join('');
+
+        container.querySelectorAll('.archive-card').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const [y, m] = btn.dataset.ym.split('-').map(Number);
+            state.viewYear = y;
+            state.viewMonth = m;
+            switchTab('record');
+            renderCalendar();
+            showToast(`${y}년 ${m}월 달력으로 이동했습니다.`);
+          });
+        });
+      }
+
+      // ==================== 전체 렌더링 & 탭 전환 ====================
+      function renderAll() {
+        document.getElementById('settings-total-count').textContent = `${Object.keys(state.records).length}건`;
+        updateSyncKeyUI();
+        renderInputCard();
+        renderCalendar();
+        if (state.activeTab === 'analytics') renderAnalytics();
+        if (state.activeTab === 'archive') renderArchive();
+      }
+
+      function switchTab(tabName) {
+        state.activeTab = tabName;
+        ['record', 'analytics', 'archive', 'settings'].forEach(t => {
+          const el = document.getElementById(`view-${t}`);
+          if (el) el.classList.toggle('active', t === tabName);
+        });
+        document.querySelectorAll('.nav-tab-btn').forEach(btn => {
+          const active = btn.dataset.tab === tabName;
+          btn.className = active
+            ? 'nav-tab-btn min-h-[46px] flex flex-col items-center justify-center text-indigo-600 dark:text-indigo-400'
+            : 'nav-tab-btn min-h-[46px] flex flex-col items-center justify-center text-slate-400 dark:text-slate-500';
+        });
+        if (tabName === 'analytics') renderAnalytics();
+        if (tabName === 'archive') renderArchive();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+
+      function applyAutoMode() {
+        const ctx = getTimeContext();
+        state.isAutoMode = true;
+        state.inputMode = ctx.autoMode;
+        state.selectedDate = ctx.autoDate;
+        const d = parseDateKey(ctx.autoDate);
+        state.viewYear = d.getFullYear();
+        state.viewMonth = d.getMonth() + 1;
+        renderAll();
+      }
+
+      function renderYmPicker() {
+        document.getElementById('picker-year-label').textContent = `${state.pickerYear}년`;
+        const grid = document.getElementById('picker-months-grid');
+        grid.innerHTML = Array.from({ length: 12 }, (_, i) => {
+          const m = i + 1;
+          const isCur = state.pickerYear === state.viewYear && m === state.viewMonth;
+          const cls = isCur
+            ? 'bg-indigo-600 text-white'
+            : 'bg-slate-50 dark:bg-night-surface text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-500/20';
+          return `<button type="button" data-m="${m}" class="ym-m-btn min-h-[42px] rounded-xl text-xs font-bold transition ${cls}">${m}월</button>`;
+        }).join('');
+
+        grid.querySelectorAll('.ym-m-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.viewYear = state.pickerYear;
+            state.viewMonth = Number(btn.dataset.m);
+            document.getElementById('modal-ym-picker').classList.add('hidden');
+            document.getElementById('modal-ym-picker').classList.remove('flex');
+            renderCalendar();
+          });
+        });
+      }
+
+      function downloadFile(content, filename, mimeType) {
+        const blob = new Blob([content], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+
+      // ==================== 이벤트 바인딩 ====================
+      function bindEvents() {
+        document.getElementById('btn-header-theme').addEventListener('click', toggleTheme);
+        document.getElementById('btn-settings-theme-switch').addEventListener('click', toggleTheme);
+
+        document.querySelectorAll('.nav-tab-btn').forEach(btn => {
+          btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+        });
+
+        document.querySelectorAll('.mode-tab-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const targetMode = btn.dataset.mode;
+            const ctx = getTimeContext();
+            state.inputMode = targetMode;
+            state.isAutoMode = (targetMode === ctx.autoMode);
+
+            if (targetMode === 'bedtime') state.selectedDate = ctx.bedtimeDate;
+            else if (targetMode === 'wake') state.selectedDate = ctx.wakeDate;
+            else state.selectedDate = ctx.conditionDate;
+
+            const d = parseDateKey(state.selectedDate);
+            state.viewYear = d.getFullYear();
+            state.viewMonth = d.getMonth() + 1;
+            renderAll();
+          });
+        });
+
+        document.getElementById('btn-reset-auto-mode').addEventListener('click', () => {
+          applyAutoMode();
+          showToast('현재 시간대 자동 모드로 돌아왔습니다.');
+        });
+
+        document.getElementById('btn-date-prev').addEventListener('click', () => {
+          state.isAutoMode = false;
+          state.selectedDate = shiftDateKey(state.selectedDate, -1);
+          const d = parseDateKey(state.selectedDate);
+          state.viewYear = d.getFullYear();
+          state.viewMonth = d.getMonth() + 1;
+          renderAll();
+        });
+        document.getElementById('btn-date-next').addEventListener('click', () => {
+          state.isAutoMode = false;
+          state.selectedDate = shiftDateKey(state.selectedDate, 1);
+          const d = parseDateKey(state.selectedDate);
+          state.viewYear = d.getFullYear();
+          state.viewMonth = d.getMonth() + 1;
+          renderAll();
+        });
+        document.getElementById('btn-chip-today').addEventListener('click', () => {
+          const ctx = getTimeContext();
+          state.isAutoMode = false;
+          state.selectedDate = ctx.todayKey;
+          const d = parseDateKey(ctx.todayKey);
+          state.viewYear = d.getFullYear();
+          state.viewMonth = d.getMonth() + 1;
+          renderAll();
+        });
+        document.getElementById('btn-chip-tomorrow').addEventListener('click', () => {
+          const ctx = getTimeContext();
+          state.isAutoMode = false;
+          state.selectedDate = ctx.tomorrowKey;
+          const d = parseDateKey(ctx.tomorrowKey);
+          state.viewYear = d.getFullYear();
+          state.viewMonth = d.getMonth() + 1;
+          renderAll();
+        });
+
+        // 취침 모드
+        document.getElementById('btn-sleep-now').addEventListener('click', () => {
+          const ctx = getTimeContext();
+          saveRecord(state.selectedDate, { bedtime: ctx.nowHHMM });
+          showToast(`🌙 ${shortMD(state.selectedDate)} 취침(${ctx.nowHHMM}) 저장됨`);
+        });
+        document.getElementById('btn-sleep-plus15').addEventListener('click', () => {
+          const ctx = getTimeContext();
+          saveRecord(state.selectedDate, { bedtime: ctx.plus15HHMM });
+          showToast(`🌙 +15분 취침(${ctx.plus15HHMM}) 저장됨`);
+        });
+        document.getElementById('btn-save-bedtime-manual').addEventListener('click', () => {
+          const val = document.getElementById('input-bedtime').value;
+          saveRecord(state.selectedDate, { bedtime: val });
+          showToast(val ? `🌙 취침 시간(${val}) 저장됨` : '취침 시간이 비워졌습니다.');
+        });
+        document.getElementById('btn-clear-bedtime').addEventListener('click', () => {
+          saveRecord(state.selectedDate, { bedtime: '' });
+          showToast('취침 시간이 비워졌습니다.');
+        });
+        document.querySelectorAll('.preset-bed-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const val = btn.dataset.presetBed;
+            saveRecord(state.selectedDate, { bedtime: val });
+            showToast(`🌙 취침 시간(${val}) 저장됨`);
+          });
+        });
+
+        // 기상 모드
+        document.getElementById('btn-wake-now').addEventListener('click', () => {
+          const ctx = getTimeContext();
+          const hasBed = Boolean(state.records[state.selectedDate]?.bedtime);
+          saveRecord(state.selectedDate, { wakeTime: ctx.nowHHMM });
+          showToast(hasBed
+            ? `☀️ 기상(${ctx.nowHHMM}) 저장 및 수면시간 계산 완료!`
+            : `☀️ 기상(${ctx.nowHHMM}) 저장됨 (취침 시간은 나중에 입력 가능)`);
+        });
+        document.getElementById('btn-save-waketime-manual').addEventListener('click', () => {
+          const val = document.getElementById('input-waketime').value;
+          saveRecord(state.selectedDate, { wakeTime: val });
+          showToast(val ? `☀️ 기상 시간(${val}) 저장됨` : '기상 시간이 비워졌습니다.');
+        });
+        document.getElementById('btn-clear-waketime').addEventListener('click', () => {
+          saveRecord(state.selectedDate, { wakeTime: '' });
+          showToast('기상 시간이 비워졌습니다.');
+        });
+        document.querySelectorAll('.preset-wake-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const val = btn.dataset.presetWake;
+            saveRecord(state.selectedDate, { wakeTime: val });
+            showToast(`☀️ 기상 시간(${val}) 저장됨`);
+          });
+        });
+        document.getElementById('btn-save-bedtime-in-wake').addEventListener('click', () => {
+          const val = document.getElementById('input-bedtime-in-wake').value;
+          saveRecord(state.selectedDate, { bedtime: val });
+          showToast(val ? `🌙 취침 시간(${val}) 적용됨` : '취침 시간이 비워졌습니다.');
+        });
+
+        // 컨디션 모드
+        document.getElementById('btn-quick-edit-sleep').addEventListener('click', () => {
+          state.isAutoMode = false;
+          state.inputMode = 'wake';
+          renderInputCard();
+        });
+        document.getElementById('btn-clear-condition').addEventListener('click', () => {
+          saveRecord(state.selectedDate, { condition: null });
+          showToast('컨디션 선택이 해제되었습니다.');
+        });
+        document.getElementById('btn-save-memo').addEventListener('click', () => {
+          const memo = document.getElementById('input-memo').value.trim();
+          saveRecord(state.selectedDate, { memo });
+          showToast('메모가 저장되었습니다.');
+        });
+        document.getElementById('input-memo').addEventListener('blur', () => {
+          const memo = document.getElementById('input-memo').value.trim();
+          const prevMemo = state.records[state.selectedDate]?.memo || '';
+          if (memo !== prevMemo) saveRecord(state.selectedDate, { memo });
+        });
+
+        document.getElementById('btn-delete-record').addEventListener('click', async () => {
+          const ok = await showConfirm('기록 삭제', `${formatKoreanDate(state.selectedDate)}의 기록을 모두 삭제할까요?`, '삭제', true);
+          if (!ok) return;
+          deleteRecord(state.selectedDate);
+          showToast('기록이 삭제되었습니다.');
+        });
+
+        // 달력 이동 & 피커
+        document.getElementById('btn-prev-month').addEventListener('click', () => {
+          state.viewMonth--;
+          if (state.viewMonth < 1) { state.viewMonth = 12; state.viewYear--; }
+          renderCalendar();
+        });
+        document.getElementById('btn-next-month').addEventListener('click', () => {
+          state.viewMonth++;
+          if (state.viewMonth > 12) { state.viewMonth = 1; state.viewYear++; }
+          renderCalendar();
+        });
+        document.getElementById('btn-cal-today').addEventListener('click', () => {
+          const ctx = getTimeContext();
+          const d = parseDateKey(ctx.todayKey);
+          state.viewYear = d.getFullYear();
+          state.viewMonth = d.getMonth() + 1;
+          renderCalendar();
+        });
+        document.getElementById('btn-open-ym-picker').addEventListener('click', () => {
+          state.pickerYear = state.viewYear;
+          renderYmPicker();
+          const modal = document.getElementById('modal-ym-picker');
+          modal.classList.remove('hidden');
+          modal.classList.add('flex');
+        });
+        document.getElementById('btn-picker-prev-year').addEventListener('click', () => { state.pickerYear--; renderYmPicker(); });
+        document.getElementById('btn-picker-next-year').addEventListener('click', () => { state.pickerYear++; renderYmPicker(); });
+        document.getElementById('btn-close-ym-picker').addEventListener('click', () => {
+          const modal = document.getElementById('modal-ym-picker');
+          modal.classList.add('hidden');
+          modal.classList.remove('flex');
+        });
+
+        // 패턴 분석: 14일/30일 전환
+        document.querySelectorAll('.trend-days-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.trendDays = Number(btn.dataset.trendDays);
+            document.querySelectorAll('.trend-days-btn').forEach(b => {
+              const on = Number(b.dataset.trendDays) === state.trendDays;
+              b.className = on
+                ? 'trend-days-btn px-2.5 py-1 rounded-md text-[11px] font-bold bg-white dark:bg-night-card text-indigo-600 dark:text-indigo-400 shadow-sm'
+                : 'trend-days-btn px-2.5 py-1 rounded-md text-[11px] font-bold text-slate-500 dark:text-slate-400';
+            });
+            renderAnalytics();
+          });
+        });
+
+        // 설정: 동기화 키 & 주소 복사 & 클라우드 불러오기
+        document.getElementById('btn-apply-sync-key').addEventListener('click', async () => {
+          const clean = sanitizeSyncKey(document.getElementById('input-sync-key').value);
+          if (!clean || clean.length < 3) {
+            showToast('동기화 키는 영문/숫자 3자 이상 입력해주세요.');
+            return;
+          }
+          state.syncKey = clean;
+          try { localStorage.setItem(SYNC_KEY_STORAGE, clean); } catch {}
+          idbSet('syncKey', clean).catch(() => {});
+          setSyncKeyInUrl(clean);
+          updateSyncKeyUI();
+
+          if (cloud.ready && cloud.user) {
+            setSyncBadge('saving');
+            await pullAndSubscribeCloud(clean);
+            showToast(`🔑 동기화 키(${clean})로 연동되었습니다.`);
+          } else {
+            showToast(`🔑 동기화 키(${clean})가 저장되었습니다.`);
+          }
+        });
+
+        document.getElementById('btn-copy-sync-url').addEventListener('click', () => {
+          const baseUrl = window.location.href.split('#')[0];
+          const syncUrl = `${baseUrl}#key=${encodeURIComponent(state.syncKey)}`;
+          try {
+            const ta = document.createElement('textarea');
+            ta.value = syncUrl;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+            showToast('📋 동기화 주소가 복사되었어요! Safari에서 열어 홈 화면에 추가하세요.');
+          } catch {
+            showToast(`동기화 키: ${state.syncKey}`);
+          }
+        });
+
+        document.getElementById('btn-pull-cloud').addEventListener('click', async () => {
+          if (!cloud.ready || !cloud.user) {
+            showToast('현재 오프라인이거나 클라우드 연결을 사용할 수 없습니다.');
+            return;
+          }
+          setSyncBadge('saving');
+          await pullAndSubscribeCloud(state.syncKey);
+          showToast('🔄 클라우드에서 최신 기록을 불러왔습니다.');
+        });
+
+        // 설정: 백업/복원/예시/초기화
+        document.getElementById('btn-export-json').addEventListener('click', () => {
+          const ctx = getTimeContext();
+          downloadFile(JSON.stringify(Object.values(state.records), null, 2), `sleep-log-${ctx.todayKey}.json`, 'application/json');
+          showToast('JSON 백업 파일이 다운로드되었습니다.');
+        });
+        document.getElementById('btn-export-csv').addEventListener('click', () => {
+          const ctx = getTimeContext();
+          const rows = [['날짜', '취침시간', '기상시간', '수면시간(분)', '컨디션(1-5)', '태그', '메모']];
+          Object.values(state.records)
+            .sort((a, b) => a.date.localeCompare(b.date))
+            .forEach(r => {
+              rows.push([r.date, r.bedtime || '', r.wakeTime || '', r.durationMin || '', r.condition || '', (r.tags || []).join(' '), `"${(r.memo || '').replace(/"/g, '""')}"`]);
+            });
+          downloadFile('\uFEFF' + rows.map(r => r.join(',')).join('\n'), `sleep-log-${ctx.todayKey}.csv`, 'text/csv;charset=utf-8;');
+          showToast('CSV 파일이 다운로드되었습니다.');
+        });
+        document.getElementById('input-import-json').addEventListener('change', async e => {
+          const file = e.target.files[0];
+          if (!file) return;
+          try {
+            const parsed = JSON.parse(await file.text());
+            const list = Array.isArray(parsed) ? parsed : Object.values(parsed || {});
+            let count = 0;
+            list.forEach(item => {
+              const norm = normalizeRecord(item);
+              if (norm) { state.records[norm.date] = norm; count++; }
+            });
+            persistAll(false);
+            renderAll();
+            showToast(`${count}건의 기록을 복원했습니다.`);
+          } catch {
+            showToast('올바른 JSON 백업 파일이 아닙니다.');
+          } finally {
+            e.target.value = '';
+          }
+        });
+
+        document.getElementById('btn-seed-sample').addEventListener('click', async () => {
+          const ok = await showConfirm('2개월 예시 데이터 불러오기', '최근 60일치의 현실적인 수면/컨디션/태그 예시 데이터를 추가할까요? 직접 기록한 날짜는 유지됩니다.', '불러오기');
+          if (!ok) return;
+
+          const patterns = [
+            { bed: '22:45', wake: '06:30', cond: 5, tags: ['개운함', '집중잘됨', '운동'], memo: '일찍 자고 개운하게 기상' },
+            { bed: '23:10', wake: '06:35', cond: 4, tags: ['개운함', '집중잘됨'], memo: '안정적인 하루' },
+            { bed: '23:45', wake: '06:30', cond: 3, tags: ['카페인', '오후졸음'], memo: '오후에 약간 졸림' },
+            { bed: '00:40', wake: '06:25', cond: 2, tags: ['눈아픔', '오후졸음'], memo: '수면 부족으로 눈이 뻑뻑함' },
+            { bed: '21:50', wake: '06:20', cond: 5, tags: ['개운함', '운동'], memo: '최적의 수면 패턴!' },
+            { bed: '01:20', wake: '06:30', cond: 1, tags: ['눈아픔', '중간에깸', '음주'], memo: '늦게 자고 중간에 깸' },
+            { bed: '23:20', wake: '07:10', cond: 4, tags: ['늦은식사', '개운함'], memo: '주말 푹 잠' },
+          ];
+          const ctx = getTimeContext();
+          let added = 0;
+          for (let i = 1; i <= 60; i++) {
+            if (i % 9 === 0) continue;
+            const key = shiftDateKey(ctx.todayKey, -i);
+            if (state.records[key]) continue;
+            const p = patterns[i % patterns.length];
+            state.records[key] = normalizeRecord({
+              date: key,
+              bedtime: p.bed,
+              wakeTime: p.wake,
+              condition: p.cond,
+              tags: p.tags,
+              memo: p.memo,
+              updatedAt: Date.now(),
+            });
+            added++;
+          }
+          persistAll(false);
+          renderAll();
+          showToast(`예시 데이터 ${added}건이 추가되었습니다.`);
+        });
+
+        document.getElementById('btn-clear-all').addEventListener('click', async () => {
+          const count = Object.keys(state.records).length;
+          if (count === 0) { showToast('초기화할 기록이 없습니다.'); return; }
+          const ok = await showConfirm('모든 기록 초기화', `저장된 모든 기록(${count}건)을 삭제할까요? 되돌릴 수 없습니다.`, '전체 삭제', true);
+          if (!ok) return;
+          state.records = {};
+          persistAll(true);
+          renderAll();
+          showToast('모든 기록이 초기화되었습니다.');
+        });
+      }
+
+      // ==================== 앱 초기화 ====================
+      document.addEventListener('DOMContentLoaded', async () => {
+        try { navigator.storage?.persist?.(); } catch {}
+
+        let savedTheme = 'dark';
+        try {
+          const t = localStorage.getItem(THEME_KEY);
+          if (t === 'light' || t === 'dark') savedTheme = t;
+        } catch {}
+        applyTheme(savedTheme, false);
+
+        state.records = loadFromLocalStorage();
+        const urlKey = getSyncKeyFromUrl();
+        let lsKey = '';
+        try { lsKey = sanitizeSyncKey(localStorage.getItem(SYNC_KEY_STORAGE)); } catch {}
+        state.syncKey = urlKey || lsKey || generateFriendlySyncKey();
+        try { localStorage.setItem(SYNC_KEY_STORAGE, state.syncKey); } catch {}
+        setSyncKeyInUrl(state.syncKey);
+
+        bindEvents();
+        applyAutoMode();
+        setSyncBadge('local');
+
+        // IndexedDB 추가 복구
+        const [idbKey, idbRecords, idbTheme] = await Promise.all([
+          idbGet('syncKey'),
+          idbGet('records'),
+          idbGet('theme'),
+        ]);
+
+        if (!urlKey && !lsKey && idbKey) {
+          state.syncKey = sanitizeSyncKey(idbKey) || state.syncKey;
+          try { localStorage.setItem(SYNC_KEY_STORAGE, state.syncKey); } catch {}
+          setSyncKeyInUrl(state.syncKey);
+          updateSyncKeyUI();
+        } else {
+          idbSet('syncKey', state.syncKey).catch(() => {});
+        }
+
+        if ((idbTheme === 'light' || idbTheme === 'dark') && idbTheme !== state.theme) {
+          applyTheme(idbTheme, false);
+        }
+
+        if (idbRecords && typeof idbRecords === 'object') {
+          const { merged, changed } = mergeRecordMaps(state.records, idbRecords);
+          if (changed) {
+            state.records = merged;
+            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.records)); } catch {}
+            renderAll();
+          }
+        }
+
+        // 백그라운드 클라우드 동기화 (5초 타임아웃)
+        initCloudSyncWithTimeout(5000);
+
+        setInterval(() => {
+          if (state.isAutoMode) applyAutoMode();
+          else renderInputCard();
+        }, 60000);
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            if (state.isAutoMode) applyAutoMode();
+            else renderInputCard();
+          }
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
